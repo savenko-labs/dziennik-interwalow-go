@@ -1,0 +1,14 @@
+# Cloudflare Workers Builds (integracja git) — ustawienia dashboardu:
+#   Repo:           savenko-labs/dziennik-interwalow-go
+#   Production branch: main
+#   Build command:  bash tools/build.sh
+#   Deploy command: npx wrangler deploy
+#   Root directory: /
+# Katalog assets obsługuje sekcja [assets] poniżej; deploy command buduje
+# z wrangler.toml, więc nie ma osobnego ustawienia outputu.
+# Pola dashboardu potwierdź przy pierwszym wdrożeniu.
+name = "dziennik-interwalow-go"
+compatibility_date = "2026-12-19"
+
+[assets]
+directory = "./dist"

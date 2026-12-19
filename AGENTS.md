@@ -8,13 +8,13 @@ Po każdej zmianie plików w `private/` Lead robi commit w osobnym lokalnym repo
 
 ## Projekt i zasady pracy
 
-„Dziennik interwałów” to osobista PWA do śledzenia czasu (Android, obsługa jedną ręką), też projekt portfolio. Zwykły HTML/CSS/moduły ES, bez bibliotek i CDN. Wdrożenie na GitHub Pages pod stałym adresem (dane są przypisane do origin, adres nie może się zmienić). Wizję i architekturę czytaj z `private/architecture.md` i `private/pomysly.md`; architektura jest źródłem prawdy. Sprzeczności między architekturą a kodem zgłaszaj w raporcie.
+„Dziennik interwałów” to osobista PWA do śledzenia czasu (Android, obsługa jedną ręką), też projekt portfolio. To eksperymentalny wariant Go + WASM (go-app), bez bibliotek JS i CDN; logika aplikacji jest w Go (`cmd/app`, `internal/journal`), JS tylko jako wygenerowany bootstrap. Wdrożenie: Cloudflare Workers Static Assets pod stałym adresem w roocie originu (dane są przypisane do origin, adres nie może się zmienić). Wizję i architekturę czytaj z `private/architecture.md` i `private/pomysly.md`; architektura jest źródłem prawdy. Sprzeczności między architekturą a kodem zgłaszaj w raporcie.
 
 - **Dane użytkownika są najważniejsze.** Zmiany schematu tylko z migracją i zgodnością ze starymi kopiami JSON (w tym `backup-testowy.json`). Zapis nie może nadpisać danych nowszej wersji. Import niczego nie zapisuje przed podglądem i potwierdzeniem.
-- **Offline-first.** Aplikacja ma działać w trybie samolotowym; release stempluje `tools/stamp_release.mjs`.
-- **Testy.** Logikę danych (import, migracje, konflikty) pokrywaj testami w `tests/*.test.mjs` (wbudowany `node:test`, bez zewnętrznych frameworków).
-- **Typy.** Pliki z `// @ts-check` są sprawdzane przez `tsc --noEmit` (`tsconfig.json`, typy domeny w `types/journal.d.ts`). Nowe moduły domenowe dostają `// @ts-check` i JSDoc; lista plików w `tsconfig.json` rośnie stopniowo.
-- **Kontrola.** Przed raportem uruchom `node tools/check.mjs` (składnia, testy, stempel release, prywatne pliki poza gitem). Raport bez przechodzącej kontroli to raport o blokadzie.
+- **Offline-first.** Aplikacja ma działać w trybie samolotowym; wersję release stempluje `tools/build.sh` (hash źródeł i wasm).
+- **Testy.** Logikę danych (import, migracje, konflikty) pokrywaj testami Go w `internal/journal/*_test.go` (natywny `go test`). Testy przeglądarkowe (Playwright) są w `tests/e2e-go/`.
+- **Typy.** Typy domeny są w Go (`internal/journal/types.go`); pakiet domenowy nie importuje `syscall/js` ani go-app.
+- **Kontrola.** Przed raportem uruchom `node tools/check.mjs` (gofmt, vet, testy Go, build wasm i dist). Raport bez przechodzącej kontroli to raport o blokadzie.
 - **Git.** Podczas developmentu edytuj tylko pliki — bez `add`, `commit`, `branch` i `push`. Commity i push wykonuj wyłącznie na osobne, wyraźne polecenie użytkownika, nigdy razem ze zmianą kodu.
 - **Commity.** Przestrzegaj konwencji Conventional Commits: `<type>: <English summary>`, typy `feat`, `fix`, `refactor`, `test`, `docs`, `ci`, `chore`; opis po angielsku, małą literą, tryb rozkazujący, bez kropki, np. `feat: compact technical logs with 30-day retention`. Nie używaj polskich opisów w tematach commitów.
 - **Zamknięcie pracy.** Gdy użytkownik zleci commit i push, po commicie lokalnie zmerguj zmiany do `main`, zsynchronizuj `main` z `origin/main` i wypchnij `main`. Nie zostawiaj zmian tylko na gałęzi feature, chyba że użytkownik wprost poprosi o branch/PR.

@@ -1,74 +1,149 @@
-// Jedna komenda kontrolna: node tools/check.mjs [--ci]
-// Lokalnie stempluje release; z --ci tylko sprawdza, czy stempel jest aktualny.
+// Jedna komenda kontrolna dla wersji Go: node tools/check.mjs [--ci]
+// Kroki zatrzymują się na pierwszej porażce (exit 1).
+// W trybie --ci dist buduje się w katalogu tymczasowym i jest usuwany po teście;
+// lokalnie (bez --ci) buduje ./dist.
 import {spawnSync} from 'node:child_process';
-import {readFileSync, readdirSync, existsSync} from 'node:fs';
-import {join} from 'node:path';
+import {existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync} from 'node:fs';
+import {homedir, tmpdir} from 'node:os';
+import {join, resolve} from 'node:path';
+import {fileURLToPath} from 'node:url';
 
+const root = resolve(fileURLToPath(new URL('../', import.meta.url)));
 const ci = process.argv.includes('--ci');
-const failures = [];
-const run = (cmd, args, opts = {}) => spawnSync(cmd, args, {encoding: 'utf8', ...opts});
-const step = (name, fn) => {
-  try { const note = fn(); console.log(`OK   ${name}${note ? ` (${note})` : ''}`); }
-  catch (error) { failures.push(name); console.log(`BŁĄD ${name}\n     ${String(error.message).trim().replace(/\n/g, '\n     ')}`); }
+const goBinDir = join(homedir(), '.local/go/bin');
+const env = {
+  ...process.env,
+  PATH: existsSync(join(goBinDir, 'go')) || existsSync(join(goBinDir, 'go.exe'))
+    ? `${goBinDir}:${process.env.PATH || ''}`
+    : process.env.PATH,
 };
-const listFiles = (dir, suffix) => existsSync(dir)
-  ? readdirSync(dir, {recursive: true}).map(String).filter(n => n.endsWith(suffix)).map(n => join(dir, n))
-  : [];
 
-step('Składnia modułów js/', () => {
-  const files = listFiles('js', '.js');
+let wasmSize = 0;
+let distFileCount = 0;
+let tempWasmDir = null;
+let tempDistDir = null;
+
+const cleanup = () => {
+  if (tempWasmDir) rmSync(tempWasmDir, {recursive: true, force: true});
+  if (tempDistDir) rmSync(tempDistDir, {recursive: true, force: true});
+  tempWasmDir = null;
+  tempDistDir = null;
+};
+
+function runCapture(cmd, args, extraEnv = {}) {
+  const result = spawnSync(cmd, args, {cwd: root, env: {...env, ...extraEnv}, encoding: 'utf8'});
+  if (result.error) throw new Error(`Nie można uruchomić ${cmd}: ${result.error.message}`);
+  if (result.status !== 0) {
+    throw new Error(`${cmd} ${args.join(' ')} zakończyło się kodem ${result.status}\n${result.stdout || ''}${result.stderr || ''}`.trim());
+  }
+  return result;
+}
+
+function runInherit(cmd, args, extraEnv = {}) {
+  const result = spawnSync(cmd, args, {cwd: root, env: {...env, ...extraEnv}, stdio: 'inherit'});
+  if (result.error) throw new Error(`Nie można uruchomić ${cmd}: ${result.error.message}`);
+  if (result.status !== 0) throw new Error(`${cmd} ${args.join(' ')} zakończyło się kodem ${result.status}`);
+  return result;
+}
+
+function step(name, fn) {
+  try {
+    const note = fn();
+    console.log(`OK   ${name}${note ? ` (${note})` : ''}`);
+  } catch (error) {
+    console.log(`BŁĄD ${name}`);
+    console.log(String(error.message || error).split('\n').map(line => `     ${line}`).join('\n'));
+    cleanup();
+    process.exit(1);
+  }
+}
+
+const formatMiB = bytes => `${(bytes / 1024 / 1024).toFixed(1)} MiB`;
+
+function walkFiles(dir) {
+  const files = [];
+  for (const entry of readdirSync(dir, {withFileTypes: true})) {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) files.push(...walkFiles(path));
+    else if (entry.isFile()) files.push(path);
+  }
+  return files;
+}
+
+step('gofmt (internal, cmd)', () => {
+  const result = runCapture('gofmt', ['-l', 'internal', 'cmd']);
+  if (result.stdout.trim()) throw new Error(`Pliki bez gofmt:\n${result.stdout.trim()}`);
+});
+
+step('go vet ./internal/...', () => {
+  runInherit('go', ['vet', './internal/...']);
+});
+
+step('go test ./...', () => {
+  runInherit('go', ['test', './...']);
+});
+
+step('build wasm do katalogu tymczasowego', () => {
+  tempWasmDir = mkdtempSync(join(tmpdir(), 'dziennik-check-wasm-'));
+  const out = join(tempWasmDir, 'app.wasm');
+  runInherit('go', ['build', '-trimpath', '-ldflags=-s -w', '-o', out, './cmd/app'],
+    {GOOS: 'js', GOARCH: 'wasm'});
+  wasmSize = statSync(out).size;
+  const limit = 25 * 1024 * 1024;
+  if (wasmSize >= limit) throw new Error(`app.wasm ma ${formatMiB(wasmSize)}, limit to 25 MiB`);
+  rmSync(tempWasmDir, {recursive: true, force: true});
+  tempWasmDir = null;
+  return formatMiB(wasmSize);
+});
+
+step('build dist (tools/build.sh)', () => {
+  const distDir = ci
+    ? (tempDistDir = mkdtempSync(join(tmpdir(), 'dziennik-check-dist-')))
+    : join(root, 'dist');
+  runInherit('bash', ['tools/build.sh'], {DIST_DIR: distDir});
+
+  const required = [
+    'index.html', 'app.js', 'app-worker.js', 'wasm_exec.js', 'web/app.wasm',
+    'styles.css', 'manifest.webmanifest', '_headers', 'icons/icon-192.png',
+  ];
+  for (const name of required) {
+    if (!existsSync(join(distDir, name))) throw new Error(`Brak pliku w dist: ${name}`);
+  }
+
+  const distFiles = walkFiles(distDir);
+  distFileCount = distFiles.length;
+  for (const file of distFiles) {
+    const text = readFileSync(file).toString('utf8');
+    if (text.includes('raw.githubusercontent') || text.includes('http://github')) {
+      throw new Error(`Zakazany zdalny adres ikony w pliku: ${file.replace(distDir, 'dist')}`);
+    }
+  }
+
+  const manifest = JSON.parse(readFileSync(join(distDir, 'manifest.webmanifest'), 'utf8'));
+  if (manifest.id !== '/') throw new Error(`manifest id ma być "/", jest: ${JSON.stringify(manifest.id)}`);
+  if (manifest.scope !== './') throw new Error(`manifest scope ma być "./", jest: ${JSON.stringify(manifest.scope)}`);
+
+  const index = readFileSync(join(distDir, 'index.html'), 'utf8');
+  if (!index.includes('Dziennik interwałów')) throw new Error('index.html nie zawiera tytułu "Dziennik interwałów"');
+
+  return `${distFileCount} plików`;
+});
+
+step('node --check (tools i konfiguracje)', () => {
+  const files = ['tools/check.mjs', 'tools/serve_dist.mjs', 'playwright.go.config.mjs'];
+  const specsDir = join(root, 'tests/e2e-go');
+  if (existsSync(specsDir)) {
+    for (const name of readdirSync(specsDir).filter(n => n.endsWith('.spec.mjs')).sort()) {
+      files.push(join('tests/e2e-go', name));
+    }
+  }
   for (const file of files) {
-    const result = run(process.execPath, ['--input-type=module', '--check'], {input: readFileSync(file)});
-    if (result.status !== 0) throw new Error(`${file}\n${result.stderr}`);
+    const result = spawnSync(process.execPath, ['--check', file], {cwd: root, encoding: 'utf8'});
+    if (result.status !== 0) throw new Error(`${file}\n${result.stderr || ''}`.trim());
   }
   return `${files.length} plików`;
 });
 
-step('Unikalne identyfikatory w index.html', () => {
-  const ids = [...readFileSync('index.html', 'utf8').matchAll(/\sid="([^"]+)"/g)].map(match => match[1]);
-  const duplicates = [...new Set(ids.filter((id, index) => ids.indexOf(id) !== index))];
-  if (duplicates.length) throw new Error(`Powtórzone id: ${duplicates.join(', ')}`);
-  return `${ids.length} id`;
-});
-
-step('Poprawny JSON', () => {
-  for (const file of ['manifest.webmanifest', 'backup-testowy.json']) JSON.parse(readFileSync(file, 'utf8'));
-});
-
-step('Typy JSDoc (tsc --noEmit)', () => {
-  const tsc = join('node_modules', 'typescript', 'bin', 'tsc');
-  if (!existsSync(tsc)) throw new Error('Brak TypeScriptu. Uruchom: npm ci');
-  const result = run(process.execPath, [tsc, '-p', 'tsconfig.json']);
-  if (result.status !== 0) throw new Error(result.stdout + result.stderr);
-  return 'tsconfig.json';
-});
-
-step('Testy (tests/*.test.mjs)', () => {
-  const files = listFiles('tests', '.test.mjs');
-  if (!files.length) throw new Error('Brak testów w tests/.');
-  const result = run(process.execPath, ['--test', ...files]);
-  if (result.status !== 0) throw new Error(result.stdout + result.stderr);
-  return `${files.length} plików`;
-});
-
-step('Stempel release w sw.js i index.html', () => {
-  const result = run(process.execPath, ['tools/stamp_release.mjs', ...(ci ? ['--check'] : [])]);
-  if (result.status !== 0) throw new Error(result.stdout + result.stderr);
-  return result.stdout.trim();
-});
-
-step('Prywatne dokumenty poza gitem', () => {
-  const git = args => run('git', ['-c', 'safe.directory=*', ...args]);
-  const tracked = git(['ls-files', '--', 'private', 'docs/architecture.md', 'docs/pomysly.md']);
-  if (tracked.status !== 0) throw new Error(tracked.stderr);
-  if (tracked.stdout.trim()) throw new Error(`Śledzone przez git:\n${tracked.stdout}`);
-  const ignored = git(['check-ignore', '-q', 'private/x.md']);
-  if (ignored.status !== 0) throw new Error('.gitignore nie ignoruje katalogu private/.');
-  if (git(['rev-parse', '--verify', '-q', 'origin/main']).status === 0) {
-    const leaked = git(['log', '--oneline', 'origin/main..HEAD', '--', 'private', 'docs/architecture.md']);
-    if (leaked.stdout.trim()) throw new Error(`Niewypchnięte commity dotykają prywatnych plików:\n${leaked.stdout}`);
-  }
-});
-
-console.log(failures.length ? `\nNie przeszło: ${failures.join(', ')}` : '\nWszystko przeszło.');
-process.exit(failures.length ? 1 : 0);
+cleanup();
+console.log('\nUwaga: stare testy JS (tests/*.test.mjs) zastępują testy Go i nie są uruchamiane.');
+console.log(`check OK (Go): gofmt, vet, go test, wasm ${formatMiB(wasmSize)}, dist ${distFileCount} files`);

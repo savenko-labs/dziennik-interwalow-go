@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test -c playwright.go.config.mjs"
   },
   "devDependencies": {
     "@playwright/test": "1.65.2",

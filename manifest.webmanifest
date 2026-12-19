@@ -2,7 +2,7 @@
   "name": "Dziennik interwałów",
   "short_name": "Interwały",
   "lang": "pl",
-  "id": "/dziennik-interwalow/",
+  "id": "/",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
