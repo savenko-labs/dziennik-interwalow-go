@@ -126,6 +126,16 @@ step('build dist (tools/build.sh)', () => {
   const index = readFileSync(join(distDir, 'index.html'), 'utf8');
   if (!index.includes('Dziennik interwałów')) throw new Error('index.html nie zawiera tytułu "Dziennik interwałów"');
 
+  // Loader wasm bez procentów: domyślne "{progress}%" go-app pokazuje NaN%,
+  // gdy odpowiedź na web/app.wasm nie ma wiarygodnego Content-Length.
+  const appJs = readFileSync(join(distDir, 'app.js'), 'utf8');
+  if (!appJs.includes('const goappLoadingLabel = "Ładowanie aplikacji…"')) {
+    throw new Error('app.js: brak neutralnej etykiety loadera "Ładowanie aplikacji…"');
+  }
+  if (appJs.includes('{progress}%')) {
+    throw new Error('app.js: etykieta loadera nadal zawiera "{progress}%" (ryzyko NaN%)');
+  }
+
   return `${distFileCount} plików`;
 });
 

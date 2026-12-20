@@ -47,13 +47,18 @@ func handler() *app.Handler {
 	if version == "" {
 		version = "dev0000000000001"
 	}
+	// Neutralny loader bez procentów: go-app liczy "{progress}%" jako
+	// loaded*100/total z nagłówka Content-Length odpowiedzi na wasm,
+	// a wdrożenie (Cloudflare) może go nie wysyłać (kompresja/chunked),
+	// co daje NaN%. Bez "{progress}" w etykiecie wynik nie jest pokazywany.
 	return &app.Handler{
-		Version:   version,
-		Lang:      "pl",
-		Title:     "Dziennik interwałów",
-		Name:      "Dziennik interwałów",
-		ShortName: "Interwały",
-		Styles:    []string{"/styles.css"},
+		Version:      version,
+		LoadingLabel: "Ładowanie aplikacji…",
+		Lang:         "pl",
+		Title:        "Dziennik interwałów",
+		Name:         "Dziennik interwałów",
+		ShortName:    "Interwały",
+		Styles:       []string{"/styles.css"},
 		// Light-background placeholders before styles load; the exact
 		// light/dark theme-color metas ride along in RawHeaders below.
 		BackgroundColor: "#f4f4f4",
