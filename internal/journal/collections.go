@@ -589,7 +589,7 @@ func commitGenerationsDeps(kv KV, previous *State, next State, expectedRaw *stri
 // CommitGenerations publishes collection generations and then the root
 // state (js/collections.js commitGenerations). Use of the returned raw
 // string carries the new revision; to observe the updated manifest, use
-// Store.SaveState or parse the returned raw.
+// Store.Save or parse the returned raw.
 func CommitGenerations(kv KV, previous *State, next State, expectedRaw *string) (string, error) {
 	raw, _, err := commitGenerationsDeps(kv, previous, next, expectedRaw, RealDeps())
 	return raw, err

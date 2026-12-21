@@ -47,7 +47,7 @@ func effectiveSchemaVersion(obj map[string]any) float64 {
 
 // isFutureRecord reports whether the record was written by a newer schema
 // than this build understands (effective version above SchemaVersion).
-// Used by LoadState, SaveState re-detection, and ReadStorageChange alike,
+// Used by LoadState, save re-detection, and ReadStorageChange alike,
 // so a record carrying only `"version":5` is blocked from every write path,
 // including the conscious reset/clear path.
 func isFutureRecord(obj map[string]any) bool {
@@ -264,13 +264,20 @@ func (s *Store) Load() {
 	}
 }
 
-// Save persists the current state (JS save()).
-func (s *Store) Save(reset bool) bool { return s.SaveState(s.State, reset) }
+// Save persists next as the new state (JS save()). It refuses to write
+// when the store is broken (loaded data could not be understood).
+func (s *Store) Save(next State) bool { return s.save(next, false) }
 
-// SaveState transliterates save(nextState, reset) from js/storage.js,
+// ResetAndSave persists next as a fresh journal (the clear-all path). It
+// runs even when the store is broken and skips the migration checkpoint,
+// but the newer-schema block applies to both Save and ResetAndSave:
+// neither may overwrite data written by a newer version.
+func (s *Store) ResetAndSave(next State) bool { return s.save(next, true) }
+
+// save transliterates save(nextState, reset) from js/storage.js,
 // including the migration checkpoint phase and the quota retry that
 // clears stored metrics once.
-func (s *Store) SaveState(next State, reset bool) bool {
+func (s *Store) save(next State, reset bool) bool {
 	if s.Broken && !reset {
 		return false
 	}
@@ -510,6 +517,3 @@ func (s *Store) CleanAfterLoad() {
 	}
 	CleanGenerations(s.KV, s.State.Manifest)
 }
-
-// ReplaceState replaces the in-memory state (JS replaceState).
-func (s *Store) ReplaceState(next State) { s.State = next }

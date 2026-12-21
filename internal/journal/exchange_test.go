@@ -39,14 +39,14 @@ func TestImportConflictBothSidesAndUnresolved(t *testing.T) {
 		t.Fatalf("conflicts = %d, want 1", len(plan.Conflicts))
 	}
 	before := local
-	if _, err := ResolveImport(local, packet, map[string]string{}, ResolveOpts{At: 1}); err == nil {
+	if _, err := ResolveImport(local, packet, ImportChoices{}, ImportMerge, 1, Deps{}); err == nil {
 		t.Fatal("unresolved conflict must error")
 	}
 	if !reflect.DeepEqual(local, before) {
 		t.Error("local state mutated by failed resolve")
 	}
 	for _, side := range []string{"local", "incoming"} {
-		next, err := ResolveImport(local, packet, map[string]string{"a": side}, ResolveOpts{At: 1})
+		next, err := ResolveImport(local, packet, ImportChoices{Entries: map[string]EntryChoice{"a": EntryChoice(side)}}, ImportMerge, 1, Deps{})
 		mustNoErr(t, err)
 		if len(next.Entries) != 2 {
 			t.Fatalf("%s: entries = %d, want 2", side, len(next.Entries))
@@ -78,7 +78,7 @@ func TestImportConflictBothSidesAndUnresolved(t *testing.T) {
 
 func TestImportRepeatIsNoOp(t *testing.T) {
 	local, _, packet := exchangeFixture()
-	next, err := ResolveImport(local, packet, map[string]string{"a": "incoming"}, ResolveOpts{At: 1})
+	next, err := ResolveImport(local, packet, ImportChoices{Entries: map[string]EntryChoice{"a": EntryTakeIncoming}}, ImportMerge, 1, Deps{})
 	mustNoErr(t, err)
 	// Simulate a later edit, then re-import the same packet: receipts win.
 	later := next
@@ -88,7 +88,7 @@ func TestImportRepeatIsNoOp(t *testing.T) {
 			later.Entries[i].Note = "następna poprawka"
 		}
 	}
-	again, err := ResolveImport(later, packet, map[string]string{}, ResolveOpts{At: 2})
+	again, err := ResolveImport(later, packet, ImportChoices{}, ImportMerge, 2, Deps{})
 	mustNoErr(t, err)
 	for _, e := range again.Entries {
 		if e.ID == "a" && e.Note != "następna poprawka" {
@@ -119,7 +119,7 @@ func TestTombstoneSkipDesktopSnapshotAndStrip(t *testing.T) {
 	deps := fixedDeps(2000)
 	state := FreshState(deps)
 	state.LocalTransfer = &LocalTransfer{Deleted: []string{"b"}}
-	next, err := ResolveImport(state, packet, map[string]string{}, ResolveOpts{Desktop: true, At: 200})
+	next, err := ResolveImport(state, packet, ImportChoices{}, ImportMergeDesktop, 200, Deps{})
 	mustNoErr(t, err)
 	if ids := entryIDs(next.Entries); !idsEqual(ids, []string{"a"}) {
 		t.Fatalf("entries = %v, want [a]", ids)
@@ -159,7 +159,7 @@ func TestDesktopSnapshotAtNullWhenLastBackupAtNull(t *testing.T) {
 	source.Current = &Running{Start: 30}
 	// LastBackupAt stays nil, as in a JS packet from a never-backed-up journal.
 	packet := BackupPacket{Incoming: source, Digest: "digest-null-at", Legacy: false}
-	next, err := ResolveImport(FreshState(deps), packet, map[string]string{}, ResolveOpts{Desktop: true, At: 5})
+	next, err := ResolveImport(FreshState(deps), packet, ImportChoices{}, ImportMergeDesktop, 5, Deps{})
 	mustNoErr(t, err)
 	if next.LocalTransfer == nil || next.LocalTransfer.Snapshot == nil {
 		t.Fatal("snapshot missing")
@@ -183,7 +183,7 @@ func TestDesktopSnapshotAtNullWhenLastBackupAtNull(t *testing.T) {
 	source2.Entries = []Entry{testEntry("a", 10, 20, "x")}
 	source2.LastBackupAt = float64Ptr(777)
 	packet2 := BackupPacket{Incoming: source2, Digest: "digest-with-at", Legacy: false}
-	next2, err := ResolveImport(FreshState(deps), packet2, map[string]string{}, ResolveOpts{Desktop: true, At: 6})
+	next2, err := ResolveImport(FreshState(deps), packet2, ImportChoices{}, ImportMergeDesktop, 6, Deps{})
 	mustNoErr(t, err)
 	if next2.LocalTransfer.Snapshot.At == nil || *next2.LocalTransfer.Snapshot.At != 777 {
 		t.Errorf("snapshot.at = %v, want 777", next2.LocalTransfer.Snapshot.At)
@@ -196,19 +196,17 @@ func TestDesktopSnapshotAtNullWhenLastBackupAtNull(t *testing.T) {
 func TestRecoverRules(t *testing.T) {
 	_, source, packet := exchangeFixture()
 	deps := fixedDeps(3000)
-	next, err := ResolveImport(FreshState(deps), packet, map[string]string{}, ResolveOpts{At: 1})
+	next, err := ResolveImport(FreshState(deps), packet, ImportChoices{}, ImportMerge, 1, Deps{})
 	mustNoErr(t, err)
 	if next.Current != nil {
 		t.Error("without recover, current must stay null")
 	}
-	recovered, err := ResolveImport(FreshState(deps), packet, map[string]string{}, ResolveOpts{Recover: true, At: 1})
+	recovered, err := ResolveImport(FreshState(deps), packet, ImportChoices{}, ImportRecover, 1, Deps{})
 	mustNoErr(t, err)
 	if recovered.Current == nil || recovered.Current.Start != source.Current.Start {
 		t.Error("recover should adopt source current")
 	}
-	if _, err := ResolveImport(FreshState(deps), packet, map[string]string{}, ResolveOpts{Desktop: true, Recover: true, At: 1}); err == nil {
-		t.Error("desktop+recover on phone must error")
-	}
+	// desktop+recover is unrepresentable: ImportMode has exactly one value.
 }
 
 func TestLegacyVersionsAndSchemaPrecedence(t *testing.T) {
@@ -321,7 +319,7 @@ func TestEntrySortingOnResolve(t *testing.T) {
 	}
 	packet, err := DecodeBackup(EncodeBackup(source, 1, []any{}))
 	mustNoErr(t, err)
-	next, err := ResolveImport(FreshState(deps), packet, map[string]string{}, ResolveOpts{At: 1})
+	next, err := ResolveImport(FreshState(deps), packet, ImportChoices{}, ImportMerge, 1, Deps{})
 	mustNoErr(t, err)
 	// start desc, then end desc, then id asc.
 	if ids := entryIDs(next.Entries); !idsEqual(ids, []string{"c", "b", "a"}) {

@@ -240,7 +240,7 @@ func TestDecisionsImportFlow(t *testing.T) {
 	if !packet.DecisionsOnly {
 		t.Fatal("packet should be decisions-only")
 	}
-	imported, err := ResolveImport(state, packet, map[string]string{}, ResolveOpts{At: 1})
+	imported, err := ResolveImport(state, packet, ImportChoices{}, ImportMerge, 1, Deps{})
 	mustNoErr(t, err)
 	if len(imported.Collections.Classifications) != 1 {
 		t.Fatalf("classifications = %d", len(imported.Collections.Classifications))
@@ -283,10 +283,10 @@ func TestDecisionsImportFlow(t *testing.T) {
 		t.Fatalf("collection conflicts = %d (%+v)", len(plan2.CollectionConflicts), plan2.CollectionConflicts)
 	}
 	conflict := plan2.CollectionConflicts[0]
-	if _, err := ResolveImport(local, packet, map[string]string{}, ResolveOpts{At: 1}); err == nil {
+	if _, err := ResolveImport(local, packet, ImportChoices{}, ImportMerge, 1, Deps{}); err == nil {
 		t.Error("unresolved collection conflict must error")
 	}
-	resolved, err := ResolveImport(local, packet, map[string]string{conflict.Key(): "local"}, ResolveOpts{At: 1})
+	resolved, err := ResolveImport(local, packet, ImportChoices{Collections: map[string]CollectionChoice{conflict.Key(): CollectionKeepLocal}}, ImportMerge, 1, Deps{})
 	mustNoErr(t, err)
 	if len(resolved.Collections.Clusters) != 1 || resolved.Collections.Clusters[0].Name != "test" {
 		t.Errorf("resolved clusters = %+v", resolved.Collections.Clusters)

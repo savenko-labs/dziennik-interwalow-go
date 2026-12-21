@@ -63,7 +63,7 @@ func (c *BackupPanelC) Render() app.UI {
 				app.Button().ID("backupSaved").Hidden(!m.backupSavedVisible).Text("Potwierdzam zapisanie kopii").
 					OnClick(func(ctx app.Context, e app.Event) { m.backupSavedClick() }),
 			),
-			app.P().ID("lastBackupStatus").Class("muted").Text(m.lastBackupTextAt(m.now())),
+			app.P().ID("lastBackupStatus").Class("muted").Text(m.lastBackupTextAt()),
 			app.Details().ID("restorePanel").Hidden(broken).Open(m.restorePanelOpen).
 				OnToggle(toggleSync(&m.restorePanelOpen)).Body(
 				app.Summary().Text("Przywróć z kopii"),

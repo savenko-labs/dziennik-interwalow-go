@@ -8,14 +8,11 @@ import (
 	"strings"
 	"time"
 
-	app "github.com/maxence-charriere/go-app/v11/pkg/app"
-
 	"dziennik-interwalow-go/internal/journal"
+	app "github.com/maxence-charriere/go-app/v11/pkg/app"
 )
 
-// Analysis flows (js/analysis-ui.js): day axis, cluster management,
-// manual assignment editor and the AI classification round-trip. Strings
-// mirror the JS originals exactly.
+// Atlas logic: day axis redraw, cluster/assignment editing, commits.
 
 var axisLabels = map[string]string{
 	"gap":     "Brak zapisu",
@@ -127,7 +124,7 @@ func (m *Model) openAnalysis() {
 		day = journal.FormatDate(at, localLoc())
 	}
 	m.axisDate = day
-	m.redrawAnalysis(true)
+	m.redrawAnalysisCleared()
 	m.analysisOpen = true
 	m.dispatch("analysis")
 	m.dispatch("clusters")
@@ -160,7 +157,7 @@ func (m *Model) kickAnalysisLoop(ctx app.Context) {
 			return
 		}
 		if m.analysisOpen {
-			m.redrawAnalysis(false)
+			m.redrawAnalysis()
 			m.dispatch("analysis")
 		}
 		c.After(60*time.Second, loop)
@@ -168,7 +165,40 @@ func (m *Model) kickAnalysisLoop(ctx app.Context) {
 	ctx.After(60*time.Second, loop)
 }
 
-func (m *Model) redrawAnalysis(clearDetail bool) {
+// redrawAnalysis recomputes the day axis and the AI page options,
+// keeping the current detail selection.
+func (m *Model) redrawAnalysis() {
+	if !m.computeAnalysisAxis() {
+		return
+	}
+	m.rebuildAIPageOptions()
+}
+
+// redrawAnalysisCleared is redrawAnalysis plus clearing the detail
+// selection. The clear runs only after a successful recompute, never on
+// the DaySegments error path.
+func (m *Model) redrawAnalysisCleared() {
+	if !m.computeAnalysisAxis() {
+		return
+	}
+	m.clearAnalysisDetail()
+	m.rebuildAIPageOptions()
+}
+
+// clearAnalysisDetail empties the axis detail selection (part/cluster
+// detail, assignment editor target).
+func (m *Model) clearAnalysisDetail() {
+	m.detailKind = ""
+	m.detailRefs = nil
+	m.detailIDs = nil
+	m.detailClusterID = ""
+	m.assignEntryID = ""
+}
+
+// computeAnalysisAxis recomputes m.axis and m.axisSummary for m.axisDate.
+// It reports false when DaySegments fails: the axis is cleared and the
+// status shows the error.
+func (m *Model) computeAnalysisAxis() bool {
 	st := m.state()
 	day := m.axisDate
 	if day == "" {
@@ -195,7 +225,7 @@ func (m *Model) redrawAnalysis(clearDetail bool) {
 		m.axis = nil
 		m.axisSummary = ""
 		m.setAnalysisStatus(err.Error())
-		return
+		return false
 	}
 	m.axis = &axis
 	end := math.Min(axis.End, math.Max(axis.Start, now))
@@ -215,56 +245,59 @@ func (m *Model) redrawAnalysis(clearDetail bool) {
 		s += fmt.Sprintf(" · pokrycie %d%%", int(math.Round(covered*100/(end-axis.Start))))
 	}
 	m.axisSummary = s
-	if clearDetail {
-		m.detailKind = ""
-		m.detailRefs = nil
-		m.detailIDs = nil
-		m.detailClusterID = ""
-		m.assignEntryID = ""
-	}
-	m.rebuildAIPageOptions()
+	return true
 }
 
 func (m *Model) axisDateChanged(v string) {
 	m.axisDate = v
-	m.redrawAnalysis(true)
+	m.redrawAnalysisCleared()
 	m.dispatch("analysis")
 }
 
 // --- commit helper (js/analysis-ui.js commit) -----------------------------------
 
-func (m *Model) analysisCommit(expectedRevision string, build func(journal.Collections) (journal.Collections, error), done func()) {
-	m.withLock(func() {
-		st := m.store.State
-		if m.broken() || st.Revision != expectedRevision {
-			m.clearAIPreview()
-			m.redrawAnalysis(true)
-			m.setAnalysisStatus("Dane zmieniły się. Przygotuj podgląd ponownie.")
-			m.dispatch("analysis")
-			m.dispatch("clusters")
-			return
-		}
-		nextColl, err := build(st.Collections)
-		if err != nil {
-			m.showErrorText("Nie udało się wykonać zapisu. " + err.Error())
-			return
-		}
-		next := st
-		next.Collections = nextColl
-		if !m.store.SaveState(next, false) {
-			m.setAnalysisStatus("Zmiany nie zostały zapisane.")
-			m.dispatch("analysis")
-			return
-		}
-		m.clearAIPreview()
-		m.redrawAnalysis(true)
-		if done != nil {
-			done()
-		}
+// analysisRevisionStale reports whether the revision captured when the
+// user started editing no longer matches the locked state (or the store
+// is broken). On the stale path it clears the AI preview, redraws with
+// cleared detail, sets the status and refreshes the views; the caller
+// must then skip building and saving. Call it inside withLock.
+func (m *Model) analysisRevisionStale(expectedRevision string) bool {
+	if !m.broken() && m.store.State.Revision == expectedRevision {
+		return false
+	}
+	m.clearAIPreview()
+	m.redrawAnalysisCleared()
+	m.setAnalysisStatus("Dane zmieniły się. Przygotuj podgląd ponownie.")
+	m.dispatch("analysis")
+	m.dispatch("clusters")
+	return true
+}
+
+// saveAnalysisCollections persists a collections value built inside the
+// write lock. On failure it sets the status and refreshes only the
+// analysis view. On success the tail order is fixed: clear the AI
+// preview, redraw with cleared detail, run done, then refresh the
+// analysis/clusters/history views. done therefore runs after the redraw
+// cleared the detail, and may restore detail fields it captured before
+// the commit (manual assignment) or use text captured before the commit
+// (batch download).
+func (m *Model) saveAnalysisCollections(nextColl journal.Collections, done func()) bool {
+	next := m.store.State
+	next.Collections = nextColl
+	if !m.store.Save(next) {
+		m.setAnalysisStatus("Zmiany nie zostały zapisane.")
 		m.dispatch("analysis")
-		m.dispatch("clusters")
-		m.dispatch("history")
-	})
+		return false
+	}
+	m.clearAIPreview()
+	m.redrawAnalysisCleared()
+	if done != nil {
+		done()
+	}
+	m.dispatch("analysis")
+	m.dispatch("clusters")
+	m.dispatch("history")
+	return true
 }
 
 // --- detail selection (sources) -----------------------------------------------------
@@ -461,19 +494,23 @@ func (m *Model) addClusterClick() {
 		color = v
 	}
 	rev := m.state().Revision
-	m.analysisCommit(rev, func(coll journal.Collections) (journal.Collections, error) {
+	m.withLock(func() {
+		if m.analysisRevisionStale(rev) {
+			return
+		}
 		id := m.deps.NewUUID()
 		c := journal.ReviseCluster(journal.Cluster{}, m.now(), m.deps.NewUUID(), func(c *journal.Cluster) {
 			c.ID = id
 			c.Name = name
 			c.Color = color
 		})
+		coll := m.store.State.Collections
 		coll.Clusters = append(coll.Clusters, c)
-		return coll, nil
-	}, func() {
-		m.newClusterName = ""
-		setInputValueByID("clusterName", "")
-		m.setAnalysisStatus("Dodano klaster.")
+		m.saveAnalysisCollections(coll, func() {
+			m.newClusterName = ""
+			setInputValueByID("clusterName", "")
+			m.setAnalysisStatus("Dodano klaster.")
+		})
 	})
 }
 
@@ -514,7 +551,12 @@ func (m *Model) saveClusterClick() {
 	color := m.clusterFormColor
 	pinned := m.clusterFormPinned
 	clusterID := m.detailClusterID
-	m.analysisCommit(m.clusterFormRevision, func(coll journal.Collections) (journal.Collections, error) {
+	rev := m.clusterFormRevision
+	m.withLock(func() {
+		if m.analysisRevisionStale(rev) {
+			return
+		}
+		coll := m.store.State.Collections
 		for i := range coll.Clusters {
 			if coll.Clusters[i].ID == clusterID {
 				coll.Clusters[i] = journal.ReviseCluster(coll.Clusters[i], m.now(), m.deps.NewUUID(), func(c *journal.Cluster) {
@@ -528,15 +570,15 @@ func (m *Model) saveClusterClick() {
 				})
 			}
 		}
-		return coll, nil
-	}, func() {
-		m.setAnalysisStatus("Zapisano klaster.")
+		m.saveAnalysisCollections(coll, func() {
+			m.setAnalysisStatus("Zapisano klaster.")
+		})
 	})
 }
 
 func (m *Model) saveAssignmentClick(entryID string) {
 	st := m.state()
-	entry, idx := findEntry(st, entryID)
+	entry, idx := findEntry(st.Entries, entryID)
 	if idx < 0 {
 		return
 	}
@@ -546,46 +588,19 @@ func (m *Model) saveAssignmentClick(entryID string) {
 			clusterIDs = append(clusterIDs, c.ID)
 		}
 	}
-	segs := []journal.Segment{}
-	for _, se := range m.assignSegments {
-		fv, err1 := strconv.ParseFloat(se.FromSec, 64)
-		tv, err2 := strconv.ParseFloat(se.ToSec, 64)
-		if se.FromSec == "" || se.ToSec == "" || err1 != nil || err2 != nil {
-			m.setAnalysisStatus("Sprawdź granice odcinka.")
-			m.dispatch("analysis")
-			return
-		}
-		segs = append(segs, journal.Segment{
-			ClusterID: se.ClusterID,
-			From:      entry.Start + math.Round(fv*1000),
-			To:        entry.Start + math.Round(tv*1000),
-		})
-	}
-	sort.SliceStable(segs, func(i, j int) bool { return segs[i].From < segs[j].From })
-	if len(segs) > 0 && len(clusterIDs) < 2 {
-		m.setAnalysisStatus("Do podziału czasu zaznacz co najmniej dwa klastry.")
+	segs, kind, errText := parseAssignmentSegments(entry, clusterIDs, m.assignSegments)
+	if errText != "" {
+		m.setAnalysisStatus(errText)
 		m.dispatch("analysis")
 		return
 	}
-	inSet := map[string]bool{}
-	for _, id := range clusterIDs {
-		inSet[id] = true
-	}
-	for i, s := range segs {
-		if !inSet[s.ClusterID] || s.From >= s.To || (i > 0 && s.From < segs[i-1].To) {
-			m.setAnalysisStatus("Wybierz zaznaczony klaster i rozłączne odcinki o dodatniej długości.")
-			m.dispatch("analysis")
+	savedKind, savedRefs, savedIDs, savedCluster := m.detailKind, m.detailRefs, m.detailIDs, m.detailClusterID
+	rev := m.assignRevision
+	m.withLock(func() {
+		if m.analysisRevisionStale(rev) {
 			return
 		}
-	}
-	kind := "unknown"
-	if len(clusterIDs) > 1 {
-		kind = "mixed"
-	} else if len(clusterIDs) == 1 {
-		kind = "single"
-	}
-	savedKind, savedRefs, savedIDs, savedCluster := m.detailKind, m.detailRefs, m.detailIDs, m.detailClusterID
-	m.analysisCommit(m.assignRevision, func(coll journal.Collections) (journal.Collections, error) {
+		coll := m.store.State.Collections
 		var old journal.Assignment
 		rows := []journal.Assignment{}
 		for _, r := range coll.Classifications {
@@ -612,213 +627,56 @@ func (m *Model) saveAssignmentClick(entryID string) {
 		})
 		rows = append(rows, row)
 		coll.Classifications = rows
-		return coll, nil
-	}, func() {
-		// JS re-renders the sources detail after saving.
-		m.detailKind = savedKind
-		m.detailRefs = savedRefs
-		m.detailIDs = savedIDs
-		m.detailClusterID = savedCluster
-		if e, ok := func() (journal.Entry, bool) {
-			ne, nidx := findEntry(m.state(), entryID)
-			return ne, nidx >= 0
-		}(); ok {
-			m.initAssignEditor(e)
-		}
+		m.saveAnalysisCollections(coll, func() {
+			// JS re-renders the sources detail after saving: restore the
+			// detail the redraw cleared, then re-init the editor.
+			m.detailKind = savedKind
+			m.detailRefs = savedRefs
+			m.detailIDs = savedIDs
+			m.detailClusterID = savedCluster
+			if e, idx := findEntry(m.state().Entries, entryID); idx >= 0 {
+				m.initAssignEditor(e)
+			}
+		})
 	})
 }
 
-// --- AI classification round-trip -------------------------------------------------------
-
-func (m *Model) rebuildAIPageOptions() {
-	prior := m.aiPage
-	opts := []aiPageOption{}
-	n := len(m.state().Entries)
-	for i := 0; i < n; i += journal.BatchSize {
-		end := i + journal.BatchSize
-		if end > n {
-			end = n
+// parseAssignmentSegments converts the segment editor rows (seconds since
+// the entry start) into validated segments against the checked clusters
+// and derives the assignment kind. On failure it returns the user-facing
+// status text; the caller only reports it.
+func parseAssignmentSegments(entry journal.Entry, clusterIDs []string, edits []segEdit) (segs []journal.Segment, kind string, errText string) {
+	segs = []journal.Segment{}
+	for _, se := range edits {
+		fv, err1 := strconv.ParseFloat(se.FromSec, 64)
+		tv, err2 := strconv.ParseFloat(se.ToSec, 64)
+		if se.FromSec == "" || se.ToSec == "" || err1 != nil || err2 != nil {
+			return nil, "", "Sprawdź granice odcinka."
 		}
-		opts = append(opts, aiPageOption{
-			Value: strconv.Itoa(i / journal.BatchSize),
-			Label: fmt.Sprintf("%d–%d", i+1, end),
+		segs = append(segs, journal.Segment{
+			ClusterID: se.ClusterID,
+			From:      entry.Start + math.Round(fv*1000),
+			To:        entry.Start + math.Round(tv*1000),
 		})
 	}
-	if len(opts) > 1 {
-		opts = append([]aiPageOption{{Value: "-1", Label: "Cała historia · najpierw wspólny słownik"}}, opts...)
+	sort.SliceStable(segs, func(i, j int) bool { return segs[i].From < segs[j].From })
+	if len(segs) > 0 && len(clusterIDs) < 2 {
+		return nil, "", "Do podziału czasu zaznacz co najmniej dwa klastry."
 	}
-	m.aiPageOptions = opts
-	m.aiPage = prior
-	found := false
-	for _, o := range opts {
-		if o.Value == prior {
-			found = true
-			break
+	inSet := map[string]bool{}
+	for _, id := range clusterIDs {
+		inSet[id] = true
+	}
+	for i, s := range segs {
+		if !inSet[s.ClusterID] || s.From >= s.To || (i > 0 && s.From < segs[i-1].To) {
+			return nil, "", "Wybierz zaznaczony klaster i rozłączne odcinki o dodatniej długości."
 		}
 	}
-	if !found {
-		if len(opts) > 0 {
-			m.aiPage = opts[0].Value
-		} else {
-			m.aiPage = ""
-		}
+	kind = "unknown"
+	if len(clusterIDs) > 1 {
+		kind = "mixed"
+	} else if len(clusterIDs) == 1 {
+		kind = "single"
 	}
-}
-
-func (m *Model) aiPageChanged(v string) {
-	m.aiPage = v
-	m.clearAIPreview()
-	m.dispatch("analysis")
-}
-
-func (m *Model) prepareAI() {
-	st := m.state()
-	rev := st.Revision
-	pageStr := m.aiPage
-	page, err := strconv.Atoi(pageStr)
-	if err != nil {
-		page = 0
-	}
-	reqJSON, batch, err := journal.MakeRequest(st, page, m.deps)
-	if err != nil {
-		m.setAnalysisStatus(err.Error())
-		m.dispatch("analysis")
-		return
-	}
-	if rev != m.state().Revision || pageStr != m.aiPage || !m.analysisOpen {
-		m.setAnalysisStatus("Przygotuj aktualną partię.")
-		m.dispatch("analysis")
-		return
-	}
-	b := batch
-	m.aiPendingBatch = &b
-	m.aiRequestRevision = rev
-	m.aiRequestText = reqJSON
-	m.aiRequestPanelOpen = true
-	m.dispatch("analysis")
-	m.deferAfterRender("analysis", func() { setInputValueByID("requestText", reqJSON) })
-}
-
-func (m *Model) downloadBatchClick() {
-	if m.aiPendingBatch == nil {
-		return
-	}
-	batch := *m.aiPendingBatch
-	reqText := m.aiRequestText
-	rev := m.aiRequestRevision
-	m.analysisCommit(rev, func(coll journal.Collections) (journal.Collections, error) {
-		coll.AI = append(coll.AI, batch)
-		return coll, nil
-	}, func() {
-		downloadJSONFile(reqText, "klastry-zadanie", m.now())
-		m.setAnalysisStatus("Zapisano partię. Wczytaj odpowiedź swojego modelu.")
-	})
-}
-
-func (m *Model) previewAI(text string) {
-	pending := m.aiPendingBatch
-	m.clearAIPreview()
-	rev := m.state().Revision
-	num := m.previewNumber
-	var review *journal.ReviewResult
-	var err error
-	if pending != nil {
-		review, err = journal.ReviewResponseForBatch(m.state(), *pending, text)
-	} else {
-		review, err = journal.ReviewResponse(m.state(), text)
-	}
-	if err != nil {
-		m.setAnalysisStatus(err.Error())
-		m.dispatch("analysis")
-		return
-	}
-	if num != m.previewNumber {
-		return
-	}
-	if m.state().Revision != rev || !m.analysisOpen {
-		m.setAnalysisStatus("Dane zmieniły się. Powtórz podgląd.")
-		m.dispatch("analysis")
-		return
-	}
-	m.aiReview = review
-	m.aiReviewRevision = rev
-	m.aiChoices = map[string]string{}
-	for _, cand := range review.Candidates {
-		if cand.Blocked == "" {
-			m.aiChoices[cand.Cluster.ID] = "accept"
-		}
-	}
-	for _, row := range review.Rows {
-		if row.Blocked == "" {
-			m.aiChoices[row.Proposal.EntryID] = "accept"
-		}
-	}
-	m.setAnalysisStatus(fmt.Sprintf("Pozycje do decyzji: %d", len(m.aiChoices)))
-	m.dispatch("analysis")
-}
-
-func (m *Model) reviewAIClick() {
-	text := inputValueByID("aiText")
-	if text == "" {
-		text = m.aiText
-	}
-	m.previewAI(text)
-}
-
-func (m *Model) aiFileChanged() {
-	readFileByID("aiFile", func(text string, size int, ok bool) {
-		if !ok {
-			return
-		}
-		if size > 4000000 {
-			m.setAnalysisStatus("Maksymalny rozmiar odpowiedzi to 4 MB.")
-			m.dispatch("analysis")
-			return
-		}
-		m.previewAI(text)
-	})
-}
-
-func (m *Model) applyAIClick() {
-	if m.aiReview == nil {
-		return
-	}
-	review := m.aiReview
-	choices := map[string]string{}
-	for k, v := range m.aiChoices {
-		choices[k] = v
-	}
-	rev := m.aiReviewRevision
-	m.analysisCommit(rev, func(coll journal.Collections) (journal.Collections, error) {
-		tmp := m.state()
-		tmp.Collections = coll
-		return journal.ApplyReview(tmp, review, choices, m.deps)
-	}, func() {
-		m.setAnalysisStatus("Zapisano decyzje.")
-	})
-}
-
-func (m *Model) undoBatchClick(batchID string) {
-	st := m.state()
-	var batch *journal.Batch
-	for i := range st.Collections.AI {
-		if st.Collections.AI[i].ID == batchID {
-			b := st.Collections.AI[i]
-			batch = &b
-			break
-		}
-	}
-	if batch == nil {
-		return
-	}
-	rev := st.Revision
-	m.analysisCommit(rev, func(coll journal.Collections) (journal.Collections, error) {
-		return journal.UndoBatch(coll, *batch, m.deps), nil
-	}, func() {
-		m.setAnalysisStatus("Cofnięto decyzje tej partii.")
-	})
-}
-
-func (m *Model) decisionsExportClick() {
-	downloadJSONFile(journal.EncodeDecisions(m.state(), m.now()), "decyzje-klastrow", m.now())
+	return segs, kind, ""
 }

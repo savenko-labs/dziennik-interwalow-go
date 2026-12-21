@@ -1,15 +1,12 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
-	"math"
 	"strings"
 	"time"
 
-	app "github.com/maxence-charriere/go-app/v11/pkg/app"
-
 	"dziennik-interwalow-go/internal/journal"
+	app "github.com/maxence-charriere/go-app/v11/pkg/app"
 )
 
 // Model holds the whole application state: the domain store plus every
@@ -141,14 +138,8 @@ type aiPageOption struct {
 	Label string
 }
 
-type confirmReq struct {
-	Title  string
-	Text   string
-	Label  string
-	Action func()
-}
-
 const longIntervalMs = 8 * 60 * 60 * 1000 // presentation.js LONG_INTERVAL
+
 const backupAgeMs = 7 * 24 * 60 * 60 * 1000
 
 // NewModel creates an unloaded model. Load() must be called from
@@ -193,59 +184,14 @@ func floatPtr(f float64) *float64 { return &f }
 // js/time.js and js/presentation.js.
 func localLoc() *time.Location { return time.Local }
 
-func findEntry(st journal.State, id string) (journal.Entry, int) {
-	for i := range st.Entries {
-		if st.Entries[i].ID == id {
-			return st.Entries[i], i
+func findEntry(entries []journal.Entry, id string) (journal.Entry, int) {
+	for i := range entries {
+		if entries[i].ID == id {
+			return entries[i], i
 		}
 	}
 	return journal.Entry{}, -1
 }
-
-func (m *Model) editedEntry() (journal.Entry, bool) {
-	st := m.state()
-	if st.Editor == nil {
-		return journal.Entry{}, false
-	}
-	e, idx := findEntry(st, *st.Editor)
-	return e, idx >= 0
-}
-
-// spanEntry mirrors presentation.js span().
-func spanEntry(e journal.Entry, loc *time.Location) string {
-	s := journal.FormatDate(e.Start, loc) + " · " + journal.FormatTime(e.Start, loc) + " – "
-	if journal.FormatDate(e.Start, loc) != journal.FormatDate(e.End, loc) {
-		s += journal.FormatDate(e.End, loc) + " "
-	}
-	s += journal.FormatTime(e.End, loc) + " · " + journal.FormatDuration(e.End-e.Start)
-	return s
-}
-
-func minutesText(minutes int) string {
-	if minutes < 60 {
-		return fmt.Sprintf("%d min", minutes)
-	}
-	return fmt.Sprintf("%d godz. %02d min", minutes/60, minutes%60)
-}
-
-// baselineJSON mirrors JSON.stringify(state) for change detection.
-func baselineJSON(st journal.State) string {
-	b, err := json.Marshal(journal.GenericFromState(st))
-	if err != nil {
-		return ""
-	}
-	return string(b)
-}
-
-func analysisCopiedAt(st journal.State) *float64 {
-	if st.LocalTransfer != nil && st.LocalTransfer.AnalysisCopiedAt != nil {
-		v := *st.LocalTransfer.AnalysisCopiedAt
-		return &v
-	}
-	return nil
-}
-
-// --- component context registry ------------------------------------------------
 
 func (m *Model) regCtx(name string, ctx app.Context) { m.ctxs[name] = ctx }
 
@@ -359,18 +305,8 @@ func (m *Model) saveLocked() bool {
 	if m.store == nil {
 		return false
 	}
-	return m.store.Save(false)
+	return m.store.Save(m.store.State)
 }
-
-func (m *Model) syncEditorNote() {
-	if e, ok := m.editedEntry(); ok {
-		m.editorNote = e.Note
-	} else {
-		m.editorNote = ""
-	}
-}
-
-// --- loading (js/app.js bootstrap) ---------------------------------------------
 
 func (m *Model) Load() {
 	if m.loaded {
@@ -410,7 +346,7 @@ func (m *Model) Load() {
 	m.syncEditorNote()
 
 	if m.store.NeedsMigration && !m.store.Broken {
-		m.withLock(func() { m.store.Save(false) })
+		m.withLock(func() { m.store.Save(m.store.State) })
 	} else if lockAvailable() {
 		m.withLock(func() { m.store.CleanAfterLoad() })
 	}
@@ -555,7 +491,7 @@ func (m *Model) handleMainStorageChange() {
 	}
 	if m.analysisOpen {
 		m.clearAIPreview()
-		m.redrawAnalysis(true)
+		m.redrawAnalysisCleared()
 		m.setAnalysisStatus("Wczytano zmiany z innej karty.")
 	}
 	m.message = "Wczytano zmianę z drugiej karty. Używaj jednej karty do pomiaru."
@@ -565,55 +501,12 @@ func (m *Model) handleMainStorageChange() {
 
 // --- tick (js/presentation.js tick) ---------------------------------------------
 
-func (m *Model) kickTick(ctx app.Context) {
-	if m.tickKicked {
-		return
-	}
-	m.tickKicked = true
-	var loop func(app.Context)
-	loop = func(c app.Context) {
-		if m.loaded && m.desktop {
-			return
-		}
-		m.Tick()
-		c.After(500*time.Millisecond, loop)
-	}
-	ctx.After(500*time.Millisecond, loop)
-}
-
-func (m *Model) lastBackupTextAt(now float64) string {
+func (m *Model) lastBackupTextAt() string {
 	last := m.state().LastBackupAt
 	if last == nil {
 		return "Ostatnia kopia: brak."
 	}
 	return "Ostatnia kopia: " + journal.FormatDate(*last, localLoc()) + " " + journal.FormatTime(*last, localLoc())
-}
-
-func (m *Model) Tick() {
-	if !m.loaded || m.desktop {
-		return
-	}
-	if m.metrics != nil {
-		m.metrics.Flush()
-	}
-	now := m.now()
-	dayKey := journal.FormatDate(now, localLoc())
-	dayChanged := dayKey != m.lastTickDay
-	if dayChanged {
-		m.lastTickDay = dayKey
-	}
-	m.dispatch("timer")
-	// JS updates #lastBackupStatus textContent directly to avoid
-	// re-rendering the backup panel under the user.
-	setTextByID("lastBackupStatus", m.lastBackupTextAt(now))
-	m.dispatch("reminder")
-	if dayChanged || m.state().Current != nil {
-		m.dispatch("history")
-	}
-	m.swTickCount++
-	if m.swTickCount%10 == 0 {
-		m.pollSWWaiting()
-	}
 }
 
 // reminderState mirrors renderBackupReminder().
@@ -630,228 +523,6 @@ func (m *Model) reminderText() string {
 }
 
 // --- measure / editor (js/app.js) ------------------------------------------------
-
-func (m *Model) measureClick() {
-	m.withLock(func() {
-		if m.store.Broken || m.desktop {
-			return
-		}
-		st := m.store.State
-		if st.Current != nil {
-			m.boundaryLocked(st)
-			return
-		}
-		now := m.now()
-		st.Session = &journal.Session{Start: now}
-		st.Current = &journal.Running{Start: now}
-		m.store.State = st
-		m.saveLocked()
-		m.dispatchAll()
-		m.syncWake()
-	})
-}
-
-// boundaryLocked implements boundary() in js/app.js: close the running
-// interval into a fresh entry and immediately start the next one.
-func (m *Model) boundaryLocked(st journal.State) {
-	endedAt := performanceNow()
-	now := math.Max(m.now(), st.Current.Start)
-	id := m.deps.NewUUID()
-	entry := journal.ReviseEntry(journal.Entry{}, "", "", false, now, m.deps.NewUUID())
-	entry.ID = id
-	entry.Start = st.Current.Start
-	entry.End = now
-	st.Entries = append([]journal.Entry{entry}, st.Entries...)
-	st.Editor = &id
-	st.Current = &journal.Running{Start: now}
-	m.store.State = st
-	m.saveLocked()
-	m.noteEntryID = id
-	m.editorNote = ""
-	m.dispatchAll()
-	m.deferAfterRender("editor", func() {
-		setInputValueByID("note", "")
-		focusByID("note", false)
-		scrollIntoViewByID("editor", "nearest")
-	})
-	m.syncWake()
-	if !m.store.Broken && m.metrics != nil {
-		m.metrics.BeginNote(id, endedAt)
-	}
-}
-
-// editorInput mirrors the note textarea handler in js/app.js. The value
-// and timestamp are captured by the caller at input time, before the lock.
-func (m *Model) editorInput(capturedID, value string, inputAt float64) {
-	m.editorNote = value
-	m.withLock(func() {
-		if m.store.Broken || m.desktop {
-			return
-		}
-		st := m.store.State
-		e, idx := findEntry(st, capturedID)
-		if idx < 0 {
-			return
-		}
-		st.Entries[idx] = journal.ReviseEntry(e, value, e.Tag, e.Blocked, m.now(), m.deps.NewUUID())
-		m.store.State = st
-		m.saveLocked()
-		if !m.store.Broken && m.metrics != nil {
-			m.metrics.UpdateNote(capturedID, value, inputAt)
-		}
-		m.dispatch("history")
-	})
-}
-
-func (m *Model) openEditor(id string) {
-	m.withLock(func() {
-		if m.store.Broken {
-			return
-		}
-		st := m.store.State
-		if _, idx := findEntry(st, id); idx < 0 {
-			return
-		}
-		if m.metrics != nil {
-			m.metrics.FinishNote("replaced")
-			m.metrics.RecordMetric("action", "edit")
-		}
-		st.Editor = strPtr(id)
-		m.store.State = st
-		m.saveLocked()
-		m.noteEntryID = id
-		m.syncEditorNote()
-		m.dispatch("history")
-		m.dispatch("editor")
-		m.deferAfterRender("editor", func() {
-			if e, ok := m.editedEntry(); ok {
-				setInputValueByID("note", e.Note)
-			}
-			focusByID("note", false)
-			scrollIntoViewByID("editor", "nearest")
-		})
-	})
-}
-
-func (m *Model) doneClick() {
-	m.withLock(func() {
-		if m.store.Broken {
-			return
-		}
-		if m.metrics != nil {
-			m.metrics.FinishNote("done")
-		}
-		m.noteEntryID = ""
-		st := m.store.State
-		st.Editor = nil
-		m.store.State = st
-		m.saveLocked()
-		m.editorNote = ""
-		m.dispatch("editor")
-		m.dispatch("history")
-		m.deferAfterRender("editor", func() { focusByID("measure", true) })
-	})
-}
-
-func (m *Model) deleteClick() {
-	e, ok := m.editedEntry()
-	if !ok {
-		return
-	}
-	capturedID := e.ID
-	text := spanEntry(e, localLoc()) + "\nNotatka zostanie usunięta. Pomiar trwającego interwału będzie kontynuowany."
-	m.Ask("Usunąć ten wpis?", text, "Usuń wpis", func() {
-		m.withLock(func() {
-			if m.store.Broken || m.desktop {
-				return
-			}
-			st := m.store.State
-			_, idx := findEntry(st, capturedID)
-			if idx < 0 {
-				return
-			}
-			if m.metrics != nil {
-				m.metrics.FinishNote("replaced")
-				m.metrics.RecordMetric("action", "delete")
-			}
-			m.noteEntryID = ""
-			if st.LocalTransfer == nil {
-				st.LocalTransfer = &journal.LocalTransfer{}
-			}
-			st.LocalTransfer.Deleted = append(st.LocalTransfer.Deleted, capturedID)
-			st.Entries = append(st.Entries[:idx:idx], st.Entries[idx+1:]...)
-			st.Editor = nil
-			m.store.State = st
-			m.saveLocked()
-			m.editorNote = ""
-			m.dispatchAll()
-			m.say("Wpis usunięty.")
-		})
-	})
-}
-
-func (m *Model) clearClick() {
-	m.Ask("Wyczyścić wszystko?",
-		"Krok 1 z 2. Usuniesz wszystkie interwały i notatki. Najpierw możesz anulować i pobrać dane.",
-		"Dalej", func() {
-			m.Ask("Ostateczne potwierdzenie",
-				"Krok 2 z 2. Tego usunięcia nie można cofnąć.",
-				"Tak, usuń wszystko", func() {
-					m.withLock(func() {
-						empty := journal.FreshState(m.deps)
-						if !m.store.SaveState(empty, true) {
-							return
-						}
-						if m.metrics != nil {
-							m.metrics.Clear()
-						}
-						m.store.Broken = false
-						m.stateEpoch++
-						m.closeReview()
-						m.editorNote = ""
-						m.noteEntryID = ""
-						m.dispatchAll()
-						m.syncWake()
-						m.backupStatus = "Wszystkie dane wyczyszczone."
-						m.dispatch("backup")
-					})
-				})
-		})
-}
-
-// --- confirmation dialog (js/presentation.js ask) --------------------------------
-
-func (m *Model) Ask(title, text, label string, action func()) {
-	m.confirm = &confirmReq{Title: title, Text: text, Label: label, Action: action}
-	m.dispatch("dialog")
-	m.deferAfterRender("dialog", func() {
-		if dialogIsOpen("dialog") {
-			focusByID("cancelDialog", false)
-		} else {
-			showModalByID("dialog")
-		}
-	})
-}
-
-func (m *Model) confirmCancel() {
-	closeDialogByID("dialog")
-	m.confirm = nil
-	m.dispatch("dialog")
-}
-
-func (m *Model) confirmAccept() {
-	req := m.confirm
-	m.confirm = nil
-	closeDialogByID("dialog")
-	m.dispatch("dialog")
-	if req != nil && req.Action != nil {
-		req.Action()
-	}
-}
-
-func (m *Model) confirmEscaped() { m.confirm = nil }
-
-// --- misc helpers ------------------------------------------------------------------
 
 var sanitizeSelectorID = strings.NewReplacer("\\", "\\\\", "\"", "\\\"")
 

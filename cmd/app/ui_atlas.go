@@ -6,13 +6,11 @@ import (
 	"strconv"
 	"strings"
 
-	app "github.com/maxence-charriere/go-app/v11/pkg/app"
-
 	"dziennik-interwalow-go/internal/journal"
+	app "github.com/maxence-charriere/go-app/v11/pkg/app"
 )
 
-// Atlas dialog (index.html #analysis) and the shared confirmation dialog
-// (#dialog), mirroring js/analysis-ui.js and js/presentation.js ask().
+// Atlas day dialog: axis detail, cluster list/forms and AI cards.
 
 type AnalysisC struct{ comp }
 
@@ -179,10 +177,10 @@ func (c *ClusterListC) Render() app.UI {
 
 // --- axis detail (sources) -----------------------------------------------------------------
 
-func findAssignmentRaw(st journal.State, entryID string) *journal.Assignment {
-	for i := range st.Collections.Classifications {
-		if st.Collections.Classifications[i].ID == entryID {
-			a := st.Collections.Classifications[i]
+func findAssignmentRaw(classifications []journal.Assignment, entryID string) *journal.Assignment {
+	for i := range classifications {
+		if classifications[i].ID == entryID {
+			a := classifications[i]
 			return &a
 		}
 	}
@@ -200,12 +198,12 @@ func (m *Model) detailChildren() []app.UI {
 				out = append(out, app.P().Text("Aktywny pomiar"))
 				continue
 			}
-			if e, idx := findEntry(st, ref.ID); idx >= 0 {
+			if e, idx := findEntry(st.Entries, ref.ID); idx >= 0 {
 				out = append(out, m.entryDetailBlock(e)...)
 			}
 		}
 	case "cluster":
-		cluster := findCluster(st, m.detailClusterID)
+		cluster := findCluster(st.Collections.Clusters, m.detailClusterID)
 		if cluster == nil {
 			return nil
 		}
@@ -254,7 +252,7 @@ func (m *Model) detailChildren() []app.UI {
 				OnClick(func(ctx app.Context, e app.Event) { m.saveClusterClick() }),
 		)
 		for _, id := range ids {
-			if e, idx := findEntry(st, id); idx >= 0 {
+			if e, idx := findEntry(st.Entries, id); idx >= 0 {
 				out = append(out, m.entryDetailBlock(e)...)
 			}
 		}
@@ -273,7 +271,7 @@ func (m *Model) entryDetailBlock(entry journal.Entry) []app.UI {
 				m.showOriginal(entry)
 			}),
 	}
-	a := findAssignmentRaw(st, entry.ID)
+	a := findAssignmentRaw(st.Collections.Classifications, entry.ID)
 	if a != nil && len(a.ClusterIDs) > 0 {
 		prefix := "Przypisanie · "
 		if a.Kind == "mixed" {
@@ -281,7 +279,7 @@ func (m *Model) entryDetailBlock(entry journal.Entry) []app.UI {
 		}
 		names := []string{}
 		for _, cid := range a.ClusterIDs {
-			if cl := findCluster(st, cid); cl != nil {
+			if cl := findCluster(st.Collections.Clusters, cid); cl != nil {
 				names = append(names, cl.Name)
 			} else {
 				names = append(names, cid)
@@ -448,32 +446,4 @@ func (m *Model) aiCards() []app.UI {
 		))
 	}
 	return out
-}
-
-// --- confirmation dialog ---------------------------------------------------------------------------
-
-type ConfirmDialogC struct{ comp }
-
-func (c *ConfirmDialogC) OnMount(ctx app.Context) { c.mount(ctx, "dialog") }
-
-func (c *ConfirmDialogC) Render() app.UI {
-	m := c.M
-	title, text, label := "", "", ""
-	if m.confirm != nil {
-		title = m.confirm.Title
-		text = m.confirm.Text
-		label = m.confirm.Label
-	}
-	return app.Dialog().ID("dialog").Aria("labelledby", "dialogTitle").Aria("describedby", "dialogText").
-		On("cancel", func(ctx app.Context, e app.Event) { m.confirmEscaped() }).
-		Body(
-			app.H2().ID("dialogTitle").Text(title),
-			app.P().ID("dialogText").Text(text),
-			app.Div().Class("row").Body(
-				app.Button().ID("cancelDialog").AutoFocus(true).Text("Anuluj").
-					OnClick(func(ctx app.Context, e app.Event) { m.confirmCancel() }),
-				app.Button().ID("confirmDialog").Text(label).
-					OnClick(func(ctx app.Context, e app.Event) { m.confirmAccept() }),
-			),
-		)
 }

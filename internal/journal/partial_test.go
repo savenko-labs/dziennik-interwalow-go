@@ -295,7 +295,7 @@ func TestPartialRoundTripNoPartialFieldsLocally(t *testing.T) {
 	if !packet.Incoming.Partial {
 		t.Error("incoming should be partial")
 	}
-	next, err := ResolveImport(FreshState(fixedDeps(22)), packet, map[string]string{}, ResolveOpts{At: 1})
+	next, err := ResolveImport(FreshState(fixedDeps(22)), packet, ImportChoices{}, ImportMerge, 1, Deps{})
 	mustNoErr(t, err)
 	ids := entryIDs(next.Entries)
 	// order-insensitive compare
@@ -326,7 +326,7 @@ func TestPartialImportKeepsOutsideEntries(t *testing.T) {
 	local := FreshState(fixedDeps(24))
 	localEntry := testEntry("gra", parseMS("2026-12-04T19:00:00+01:00"), parseMS("2026-12-04T22:30:00+01:00"), "Gra lokalnie")
 	local.Entries = []Entry{localEntry}
-	next, err := ResolveImport(local, packet, map[string]string{}, ResolveOpts{At: 1})
+	next, err := ResolveImport(local, packet, ImportChoices{}, ImportMerge, 1, Deps{})
 	mustNoErr(t, err)
 	if len(next.Entries) != 4 {
 		t.Fatalf("entries = %d, want 4 (%v)", len(next.Entries), entryIDs(next.Entries))
@@ -338,7 +338,7 @@ func TestPartialDesktopSnapshotUsesExportedAt(t *testing.T) {
 	text, _ := EncodePartialBackup(base, "day", partialNow, []any{}, fixedDeps(25))
 	packet, err := DecodeBackup(text)
 	mustNoErr(t, err)
-	next, err := ResolveImport(FreshState(fixedDeps(26)), packet, map[string]string{}, ResolveOpts{Desktop: true, At: 1})
+	next, err := ResolveImport(FreshState(fixedDeps(26)), packet, ImportChoices{}, ImportMergeDesktop, 1, Deps{})
 	mustNoErr(t, err)
 	if next.LocalTransfer == nil || next.LocalTransfer.Snapshot == nil {
 		t.Fatal("snapshot missing")
@@ -359,7 +359,7 @@ func TestPartialKeepsLocalSessionWithoutRecover(t *testing.T) {
 	local := FreshState(fixedDeps(28))
 	local.Session = &Session{Start: 1000}
 	local.Current = &Running{Start: 2000}
-	next, err := ResolveImport(local, packet, map[string]string{}, ResolveOpts{At: 1})
+	next, err := ResolveImport(local, packet, ImportChoices{}, ImportMerge, 1, Deps{})
 	mustNoErr(t, err)
 	if next.Session == nil || next.Session.Start != 1000 {
 		t.Error("local session must be preserved")
@@ -425,7 +425,7 @@ func TestTombstonePoisoningScenarios(t *testing.T) {
 
 	// (a) Empty recipient does not adopt a tombstone from a partial file.
 	packetA := partialPacket([]Entry{entryB}, []string{"A"})
-	restored, err := ResolveImport(FreshState(fixedDeps(31)), packetA, map[string]string{}, ResolveOpts{At: 1})
+	restored, err := ResolveImport(FreshState(fixedDeps(31)), packetA, ImportChoices{}, ImportMerge, 1, Deps{})
 	mustNoErr(t, err)
 	if ids := entryIDs(restored.Entries); !idsEqual(ids, []string{"B"}) {
 		t.Fatalf("(a) entries = %v", ids)
@@ -441,7 +441,7 @@ func TestTombstonePoisoningScenarios(t *testing.T) {
 	olderSrc.Entries = []Entry{entryA, entryB}
 	olderPacket, err := DecodeBackup(EncodeBackup(olderSrc, 333, []any{}))
 	mustNoErr(t, err)
-	nextA, err := ResolveImport(restored, olderPacket, map[string]string{}, ResolveOpts{At: 2})
+	nextA, err := ResolveImport(restored, olderPacket, ImportChoices{}, ImportMerge, 2, Deps{})
 	mustNoErr(t, err)
 	if len(nextA.Entries) != 2 {
 		t.Errorf("(a) after older full import entries = %v", entryIDs(nextA.Entries))
@@ -450,7 +450,7 @@ func TestTombstonePoisoningScenarios(t *testing.T) {
 	// (b) Partial with a tombstone of a local entry does not remove it.
 	localB := FreshState(fixedDeps(33))
 	localB.Entries = []Entry{entryA}
-	nextB, err := ResolveImport(localB, packetA, map[string]string{}, ResolveOpts{At: 1})
+	nextB, err := ResolveImport(localB, packetA, ImportChoices{}, ImportMerge, 1, Deps{})
 	mustNoErr(t, err)
 	if len(nextB.Entries) != 2 {
 		t.Errorf("(b) entries = %v", entryIDs(nextB.Entries))
@@ -469,7 +469,7 @@ func TestTombstonePoisoningScenarios(t *testing.T) {
 	srcC.LocalTransfer = &LocalTransfer{Deleted: []string{"A"}}
 	packetC, err := DecodeBackup(EncodeBackup(srcC, 444, []any{}))
 	mustNoErr(t, err)
-	nextC, err := ResolveImport(FreshState(fixedDeps(35)), packetC, map[string]string{}, ResolveOpts{At: 1})
+	nextC, err := ResolveImport(FreshState(fixedDeps(35)), packetC, ImportChoices{}, ImportMerge, 1, Deps{})
 	mustNoErr(t, err)
 	if ids := entryIDs(nextC.Entries); !idsEqual(ids, []string{"B"}) {
 		t.Errorf("(c) entries = %v", ids)

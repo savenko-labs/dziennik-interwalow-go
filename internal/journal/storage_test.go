@@ -214,7 +214,7 @@ func TestGenerationsCommitHydrateRoundTrip(t *testing.T) {
 	if len(packet.Incoming.Collections.Clusters) != 1 {
 		t.Fatalf("recovery packet clusters = %d", len(packet.Incoming.Collections.Clusters))
 	}
-	restored, err := ResolveImport(FreshState(deps), packet, map[string]string{}, ResolveOpts{Desktop: true, At: 5})
+	restored, err := ResolveImport(FreshState(deps), packet, ImportChoices{}, ImportMergeDesktop, 5, Deps{})
 	mustNoErr(t, err)
 	if restored.JournalID != next.JournalID {
 		t.Errorf("journal adoption failed: %q vs %q", restored.JournalID, next.JournalID)
@@ -391,7 +391,7 @@ func TestStoreMigrationCheckpointAndRetry(t *testing.T) {
 		if !store.NeedsMigration {
 			t.Fatalf("%s: NeedsMigration should be true", failKey)
 		}
-		if store.Save(false) {
+		if store.Save(store.State) {
 			t.Fatalf("%s: Save should fail", failKey)
 		}
 		if got := kv.Get(MainKey); got == nil || *got != raw {
@@ -403,7 +403,7 @@ func TestStoreMigrationCheckpointAndRetry(t *testing.T) {
 		if !store.Broken {
 			t.Errorf("%s: store should be broken after migration failure", failKey)
 		}
-		if store.Save(false) {
+		if store.Save(store.State) {
 			t.Errorf("%s: second Save must stay blocked", failKey)
 		}
 		expectedCopy := copyObj(old)
@@ -434,7 +434,7 @@ func TestStoreMigrationCheckpointAndRetry(t *testing.T) {
 		if !retry.NeedsMigration {
 			t.Fatalf("%s: retry NeedsMigration should be true", failKey)
 		}
-		if !retry.Save(false) {
+		if !retry.Save(retry.State) {
 			t.Fatalf("%s: retry Save should succeed", failKey)
 		}
 		eventsRaw := kv.Get(EventsKey)
@@ -489,7 +489,7 @@ func TestStoreQuotaRetryClearsEvents(t *testing.T) {
 	store.Load()
 	next := store.State
 	next.Filter = "all"
-	if !store.SaveState(next, false) {
+	if !store.Save(next) {
 		t.Fatal("quota retry should succeed")
 	}
 	if kv.Get(EventsKey) != nil {
@@ -523,12 +523,12 @@ func TestStoreLoadAbsentAndFuture(t *testing.T) {
 	if len(shown) == 0 {
 		t.Error("future load should show an error")
 	}
-	if futureStore.SaveState(futureStore.State, false) {
+	if futureStore.Save(futureStore.State) {
 		t.Error("save must be blocked for future data")
 	}
 	// Reset save is also blocked while future data is present (JS checks
 	// futureData after the newer check regardless of reset).
-	if futureStore.SaveState(FreshState(fixedDeps(7002)), true) {
+	if futureStore.ResetAndSave(FreshState(fixedDeps(7002))) {
 		t.Error("reset save must be blocked while future data present")
 	}
 }
@@ -575,13 +575,13 @@ func TestStoreVersionOnlyFutureBlocksReset(t *testing.T) {
 	if store.Future == nil {
 		t.Fatal("store must hold Future for version:5 record")
 	}
-	if store.SaveState(FreshState(deps), true) {
+	if store.ResetAndSave(FreshState(deps)) {
 		t.Fatal("reset save must be blocked for future data")
 	}
 	if got := kv.Get(MainKey); got == nil || *got != raw {
 		t.Errorf("stored bytes changed by blocked reset: %v", got)
 	}
-	if store.SaveState(store.State, false) {
+	if store.Save(store.State) {
 		t.Error("normal save must also be blocked")
 	}
 	if got := kv.Get(MainKey); got == nil || *got != raw {
@@ -646,7 +646,7 @@ func TestStoreStaleExpectedRejected(t *testing.T) {
 	store.ShowError = func(msg string) { shown = append(shown, msg) }
 	next := store.State
 	next.Filter = "all"
-	if store.SaveState(next, false) {
+	if store.Save(next) {
 		t.Fatal("save with stale loaded raw must fail")
 	}
 	found := false

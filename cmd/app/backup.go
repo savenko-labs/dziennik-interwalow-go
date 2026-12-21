@@ -9,9 +9,9 @@ import (
 	"dziennik-interwalow-go/internal/journal"
 )
 
-// Transfer flows (js/transfer-ui.js): backup export with emergency manual
-// copy, import preview/persist, and the desktop session view. All Polish
-// strings mirror the JS originals exactly.
+// Backup flows: export with emergency manual copy, import preview/persist,
+// and the desktop session view. All Polish strings mirror the JS originals
+// exactly.
 
 func marshalPretty(v any) string {
 	var buf bytes.Buffer
@@ -137,6 +137,49 @@ func (m *Model) futureBackupText() (string, string) {
 	return marshalPretty(archive), strings.Join(archive.Issues, " ")
 }
 
+// markerOutcome is the result of tryAdvanceExportMarker.
+type markerOutcome int
+
+const (
+	markerSaved markerOutcome = iota
+	// markerStale: the state changed since the export was downloaded
+	// (epoch mismatch), so nothing was written.
+	markerStale
+	// markerFailed: the save failed and the marker was rolled back.
+	markerFailed
+)
+
+// tryAdvanceExportMarker records the export marker for rangeStr under the
+// write lock when the state epoch still matches the one captured at export
+// time, rolling the marker back if the save fails. done runs after the
+// lock with the outcome. The previous marker is read inside the lock, so a
+// queued earlier save is never clobbered by a stale rollback.
+func (m *Model) tryAdvanceExportMarker(rangeStr string, at float64, epoch int64, done func(markerOutcome)) {
+	saved := false
+	stateChanged := false
+	m.withLockMode(func() {
+		if m.stateEpoch != epoch || m.broken() {
+			stateChanged = m.stateEpoch != epoch
+			return
+		}
+		prev := m.markerValue(m.store.State, rangeStr)
+		m.setMarker(rangeStr, at)
+		saved = m.saveLocked()
+		if !saved {
+			m.restoreMarker(rangeStr, prev)
+		}
+	}, func(ran bool) {
+		switch {
+		case ran && saved:
+			done(markerSaved)
+		case stateChanged || (!ran && m.stateEpoch != epoch):
+			done(markerStale)
+		default:
+			done(markerFailed)
+		}
+	})
+}
+
 // exportJSON mirrors exportJson() in js/transfer-ui.js.
 func (m *Model) exportJSON() {
 	if m.store == nil {
@@ -215,19 +258,8 @@ func (m *Model) exportJSON() {
 	m.pendingExport = &pendingExport{at: at, effectiveRange: effectiveRange, epoch: epoch}
 	m.backupSavedVisible = true
 	m.deferAfterRender("backup", func() { setInputValueByID("backupJson", text) })
-	prevMarker := m.markerValue(m.store.State, effectiveRange)
-	saved := false
-	m.withLockMode(func() {
-		if m.stateEpoch != epoch || m.broken() {
-			return
-		}
-		m.setMarker(effectiveRange, at)
-		saved = m.saveLocked()
-		if !saved {
-			m.restoreMarker(effectiveRange, prevMarker)
-		}
-	}, func(ran bool) {
-		if ran && saved {
+	m.tryAdvanceExportMarker(effectiveRange, at, epoch, func(outcome markerOutcome) {
+		if outcome == markerSaved {
 			m.backupStatus = "Pobrano " + fileName + "."
 			if effectiveRange != "all" {
 				m.backupStatus += " To nie jest pełna kopia."
@@ -248,26 +280,13 @@ func (m *Model) backupSavedClick() {
 	if p == nil {
 		return
 	}
-	saved := false
-	stateChanged := false
-	m.withLockMode(func() {
-		if m.stateEpoch != p.epoch || m.broken() {
-			stateChanged = m.stateEpoch != p.epoch
-			return
-		}
-		prev := m.markerValue(m.store.State, p.effectiveRange)
-		m.setMarker(p.effectiveRange, p.at)
-		saved = m.saveLocked()
-		if !saved {
-			m.restoreMarker(p.effectiveRange, prev)
-		}
-	}, func(ran bool) {
-		switch {
-		case ran && saved:
+	m.tryAdvanceExportMarker(p.effectiveRange, p.at, p.epoch, func(outcome markerOutcome) {
+		switch outcome {
+		case markerSaved:
 			m.clearEmergency()
 			m.backupStatus = "Zapisanie kopii potwierdzone."
 			m.dispatchAll()
-		case stateChanged || (!ran && m.stateEpoch != p.epoch):
+		case markerStale:
 			m.backupStatus = "Dane zmieniły się od pobrania kopii. Pobierz kopię ponownie, a potem potwierdź jej zapisanie."
 			m.dispatch("backup")
 			m.dispatch("reminder")
@@ -304,7 +323,7 @@ func (m *Model) sinceOptionLabel() string {
 }
 
 func (m *Model) dayOptionLabel() string {
-	selected := journal.SelectEntries(m.state(), "day", m.now(), analysisCopiedAt(m.state()), localLoc())
+	selected := journal.DayEntriesWithPrevious(m.state().Entries, journal.MidnightMS(m.now(), localLoc(), 0))
 	if len(selected) == 0 {
 		return "Ostatni dzień z nocą"
 	}
@@ -494,6 +513,31 @@ func (m *Model) persistDisabled() bool {
 	return chosen != len(m.reviewPlan.Conflicts)+len(m.reviewPlan.CollectionConflicts)
 }
 
+// importChoices splits the DOM-facing review choice strings (one map
+// keyed by entry id or collection-conflict key) into the typed entry and
+// collection choice maps ResolveImport expects, using the current plan
+// to classify each key. Unknown keys are ignored, as before.
+func (m *Model) importChoices() journal.ImportChoices {
+	choices := journal.ImportChoices{
+		Entries:     map[string]journal.EntryChoice{},
+		Collections: map[string]journal.CollectionChoice{},
+	}
+	if m.reviewPlan == nil {
+		return choices
+	}
+	for _, conflict := range m.reviewPlan.Conflicts {
+		if v, ok := m.reviewChoices[conflict.Local.ID]; ok {
+			choices.Entries[conflict.Local.ID] = journal.EntryChoice(v)
+		}
+	}
+	for _, conflict := range m.reviewPlan.CollectionConflicts {
+		if v, ok := m.reviewChoices[conflict.Key()]; ok {
+			choices.Collections[conflict.Key()] = journal.CollectionChoice(v)
+		}
+	}
+	return choices
+}
+
 func (m *Model) persistImport() {
 	m.withLock(func() {
 		if m.broken() || m.reviewPacket == nil {
@@ -507,12 +551,14 @@ func (m *Model) persistImport() {
 			return
 		}
 		recover := !m.recoverHidden() && m.reviewRecover
-		next, err := journal.ResolveImport(st, *m.reviewPacket, m.reviewChoices, journal.ResolveOpts{
-			Desktop: m.desktop,
-			Recover: recover,
-			At:      m.now(),
-			Deps:    m.deps,
-		})
+		mode := journal.ImportMerge
+		switch {
+		case recover:
+			mode = journal.ImportRecover
+		case m.desktop:
+			mode = journal.ImportMergeDesktop
+		}
+		next, err := journal.ResolveImport(st, *m.reviewPacket, m.importChoices(), mode, m.now(), m.deps)
 		if err != nil {
 			m.importStatus = err.Error()
 			m.dispatch("backup")
@@ -521,7 +567,7 @@ func (m *Model) persistImport() {
 		if m.reviewPlan != nil && m.reviewPlan.Repeated {
 			return // JS: next === state, silent no-op
 		}
-		if !m.store.SaveState(next, false) {
+		if !m.store.Save(next) {
 			m.importStatus = "Nie udało się zatwierdzić importu."
 			m.dispatch("backup")
 			return
@@ -665,4 +711,52 @@ func (m *Model) sessionEscaped() {
 	m.closeReview()
 	m.dispatch("review")
 	m.dispatch("backup")
+}
+
+// baselineJSON mirrors JSON.stringify(state) for change detection.
+func baselineJSON(st journal.State) string {
+	b, err := json.Marshal(journal.GenericFromState(st))
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
+
+func analysisCopiedAt(st journal.State) *float64 {
+	if st.LocalTransfer != nil && st.LocalTransfer.AnalysisCopiedAt != nil {
+		v := *st.LocalTransfer.AnalysisCopiedAt
+		return &v
+	}
+	return nil
+}
+
+// --- clear all (two-step confirmation) ---------------------------------------------
+
+func (m *Model) clearClick() {
+	m.Ask("Wyczyścić wszystko?",
+		"Krok 1 z 2. Usuniesz wszystkie interwały i notatki. Najpierw możesz anulować i pobrać dane.",
+		"Dalej", func() {
+			m.Ask("Ostateczne potwierdzenie",
+				"Krok 2 z 2. Tego usunięcia nie można cofnąć.",
+				"Tak, usuń wszystko", func() {
+					m.withLock(func() {
+						empty := journal.FreshState(m.deps)
+						if !m.store.ResetAndSave(empty) {
+							return
+						}
+						if m.metrics != nil {
+							m.metrics.Clear()
+						}
+						m.store.Broken = false
+						m.stateEpoch++
+						m.closeReview()
+						m.editorNote = ""
+						m.noteEntryID = ""
+						m.dispatchAll()
+						m.syncWake()
+						m.backupStatus = "Wszystkie dane wyczyszczone."
+						m.dispatch("backup")
+					})
+				})
+		})
 }
