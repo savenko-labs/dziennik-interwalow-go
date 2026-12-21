@@ -6,7 +6,7 @@ import zlib
 
 
 ICONS = Path(__file__).resolve().parents[1] / "icons"
-BACKGROUND = bytes.fromhex("146348")
+BACKGROUND = bytes.fromhex("366bcd")
 INK = bytes.fromhex("f3f5f1")
 RECTANGLES = ((24, 39, 43, 61), (47, 28, 53, 72), (57, 39, 76, 61))
 

@@ -66,7 +66,7 @@ func (c *HeaderC) OnMount(ctx app.Context) { c.mount(ctx, "header") }
 func (c *HeaderC) Render() app.UI {
 	m := c.M
 	return app.Header().Body(
-		app.H1().Text("Dziennik interwałów"),
+		app.H1().Text("Dziennik interwałów 2"),
 		app.Button().ID("openAnalysis").Disabled(m.broken()).Text("Atlas dnia").
 			OnClick(func(ctx app.Context, e app.Event) { m.openAnalysis() }),
 	)

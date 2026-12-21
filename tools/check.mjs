@@ -122,9 +122,11 @@ step('build dist (tools/build.sh)', () => {
   const manifest = JSON.parse(readFileSync(join(distDir, 'manifest.webmanifest'), 'utf8'));
   if (manifest.id !== '/') throw new Error(`manifest id ma być "/", jest: ${JSON.stringify(manifest.id)}`);
   if (manifest.scope !== './') throw new Error(`manifest scope ma być "./", jest: ${JSON.stringify(manifest.scope)}`);
+  if (manifest.name !== 'Dziennik interwałów 2') throw new Error(`manifest name ma być "Dziennik interwałów 2", jest: ${JSON.stringify(manifest.name)}`);
+  if (manifest.short_name !== 'Dziennik interwałów 2') throw new Error(`manifest short_name ma być "Dziennik interwałów 2", jest: ${JSON.stringify(manifest.short_name)}`);
 
   const index = readFileSync(join(distDir, 'index.html'), 'utf8');
-  if (!index.includes('Dziennik interwałów')) throw new Error('index.html nie zawiera tytułu "Dziennik interwałów"');
+  if (!index.includes('Dziennik interwałów 2')) throw new Error('index.html nie zawiera tytułu "Dziennik interwałów 2"');
 
   // Loader wasm bez procentów: domyślne "{progress}%" go-app pokazuje NaN%,
   // gdy odpowiedź na web/app.wasm nie ma wiarygodnego Content-Length.

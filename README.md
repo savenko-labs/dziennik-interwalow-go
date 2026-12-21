@@ -1,4 +1,4 @@
-# Dziennik interwałów (Go + WASM)
+# Dziennik interwałów 2 (Go + WASM)
 
 Osobista PWA do śledzenia czasu, projektowana przede wszystkim pod Androida i obsługę jedną ręką.
 To eksperymentalny wariant przepisany na Go + WASM (go-app) istniejącej aplikacji w JS; oryginał pozostaje niezależny.

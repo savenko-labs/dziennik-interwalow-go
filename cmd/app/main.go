@@ -1,4 +1,4 @@
-// Command app is the Go/WASM implementation of "Dziennik interwałów":
+// Command app is the Go/WASM implementation of "Dziennik interwałów 2":
 // a single-page PWA served as a static website by go-app.
 //
 // The same binary plays two roles, selected by app.IsServer:
@@ -55,9 +55,9 @@ func handler() *app.Handler {
 		Version:      version,
 		LoadingLabel: "Ładowanie aplikacji…",
 		Lang:         "pl",
-		Title:        "Dziennik interwałów",
-		Name:         "Dziennik interwałów",
-		ShortName:    "Interwały",
+		Title:        "Dziennik interwałów 2",
+		Name:         "Dziennik interwałów 2",
+		ShortName:    "Dziennik interwałów 2",
 		Styles:       []string{"/styles.css"},
 		// Light-background placeholders before styles load; the exact
 		// light/dark theme-color metas ride along in RawHeaders below.
