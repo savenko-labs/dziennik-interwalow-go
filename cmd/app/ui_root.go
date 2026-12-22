@@ -79,7 +79,7 @@ func (c *HeaderC) Render() app.UI {
 	m := c.M
 	return app.Header().Body(
 		app.H1().Text("Dziennik interwałów 2"),
-		app.Button().ID("openAnalysis").Disabled(m.broken()).Text("Atlas dnia").
+		app.Button().ID("openAnalysis").Disabled(m.broken()).Hidden(m.welcomeVisible()).Text("Atlas dnia").
 			OnClick(func(ctx app.Context, e app.Event) { m.openAnalysis() }),
 	)
 }

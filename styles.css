@@ -109,4 +109,5 @@ header { display:flex; align-items:center; justify-content:space-between; gap:8p
 .ai-review { display:grid; gap:8px; padding:10px 0; border-bottom:1px solid var(--rule); white-space:pre-wrap; overflow-wrap:anywhere; }
 @media(min-width:700px){.ai-review { grid-template-columns:1fr 1fr; }}
 .welcome-action { display:flex; flex-direction:column; align-items:flex-start; justify-content:center; gap:2px; width:100%; min-height:64px; margin-top:8px; padding:12px; text-align:left; border:1px solid var(--line); border-radius:8px; background:var(--card); color:inherit; font-weight:650; cursor:pointer; touch-action:manipulation; }
+#welcomeStart { background:var(--card); color:inherit; border-color:var(--line); }
 .welcome-sub { font-size:.875rem; line-height:1.25rem; font-weight:400; opacity:.85; }

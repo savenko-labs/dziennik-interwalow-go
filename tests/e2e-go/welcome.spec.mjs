@@ -40,6 +40,11 @@ test('świeży kontekst: ekran powitalny z obiema opcjami, start usuwa go i uruc
   await expect(page.locator('#welcomeImport')).toContainText('Kontynuuj z pliku');
   await expect(page.locator('#importStatus')).toHaveCount(0);
   await expect(page.locator('#timer')).toHaveCount(0);
+  await expect(page.locator('#openAnalysis')).toBeHidden();
+  const startBg = await page.locator('#welcomeStart').evaluate(el => getComputedStyle(el).backgroundColor);
+  const importBg = await page.locator('#welcomeImport').evaluate(el => getComputedStyle(el).backgroundColor);
+  expect(startBg).toBe(importBg);
+  expect(startBg).not.toBe('rgb(54, 107, 205)');
 
   await page.locator('#welcomeStart').click();
   await expect(page.locator('#welcome')).toHaveCount(0);
