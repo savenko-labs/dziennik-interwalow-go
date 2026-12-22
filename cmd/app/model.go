@@ -60,7 +60,6 @@ type Model struct {
 	restorePanelOpen bool
 	manualOpen       bool
 	exportRange      string
-	exportLogs       bool
 	editorNote       string
 	noteEntryID      string
 	dayOpen          map[float64]bool

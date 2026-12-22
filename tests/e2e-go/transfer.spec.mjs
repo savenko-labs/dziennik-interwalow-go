@@ -11,8 +11,19 @@ const button = (page, name) => page.getByRole('button', {name, exact: true});
 
 async function openApp(page) {
   await page.goto('/');
-  await expect(page.locator('#measure')).toBeVisible();
-  await expect(page.locator('#measure')).toBeEnabled();
+  // Świeży, pusty dziennik na telefonie pokazuje ekran powitalny zamiast
+  // głównego ekranu; pomiar zaczyna przycisk #welcomeStart.
+  await expect(page.locator('#welcome')).toBeVisible();
+}
+
+async function startMeasurement(page) {
+  const welcomeStart = page.locator('#welcomeStart');
+  if (await welcomeStart.isVisible()) {
+    await welcomeStart.click();
+  } else {
+    await page.locator('#measure').click();
+  }
+  await expect(page.locator('#measure')).toHaveText('Koniec interwału');
 }
 
 async function openDetails(page, panelSelector, summaryText) {
@@ -34,8 +45,15 @@ async function openHistoryDetails(page) {
 }
 
 async function previewFile(page, file) {
-  await openRestore(page);
-  await page.locator('#importFile').setInputFiles(file);
+  // Na ekranie powitalnym panel kopii nie jest renderowany; ten sam
+  // #importFile (i ten sam przepływ podglądu) jest częścią widoku
+  // powitalnego, więc plik można wybrać bez otwierania panelu.
+  if (await page.locator('#welcome').isVisible()) {
+    await page.locator('#importFile').setInputFiles(file);
+  } else {
+    await openRestore(page);
+    await page.locator('#importFile').setInputFiles(file);
+  }
   await expect(page.locator('#review')).toBeVisible();
 }
 
@@ -57,8 +75,7 @@ async function exportFull(page) {
 }
 
 async function createEntry(page, note) {
-  await page.locator('#measure').click();
-  await expect(page.locator('#measure')).toHaveText('Koniec interwału');
+  await startMeasurement(page);
   await page.locator('#measure').click();
   await expect(page.locator('#editor')).toBeVisible();
   await page.locator('#note').fill(note);
@@ -114,6 +131,9 @@ test('konflikt tego samego id: wybór wersji z pliku aktualizuje notatkę', asyn
   const outbound = await exportFull(page);
   const mutated = JSON.parse(outbound.buffer.toString('utf8'));
   mutated.entries[0].note = 'Wersja z pliku';
+  // Snapshot predates the local entry, so the entry is protected and the
+  // same-ID difference stays a real conflict instead of a window replace.
+  mutated.exportedAt = mutated.entries[0].start - 1;
 
   await previewFile(page, {
     name: 'konflikt.json', mimeType: 'application/json',
@@ -131,8 +151,7 @@ test('konflikt tego samego id: wybór wersji z pliku aktualizuje notatkę', asyn
 
 test('usunięcie wpisu z edytora wymaga potwierdzenia w dialogu', async ({page}) => {
   await openApp(page);
-  await page.locator('#measure').click();
-  await expect(page.locator('#measure')).toHaveText('Koniec interwału');
+  await startMeasurement(page);
   await page.locator('#measure').click();
   await expect(page.locator('#editor')).toBeVisible();
   await page.locator('#note').fill('Do usunięcia');
@@ -161,5 +180,7 @@ test('wyczyść wszystko w dwóch krokach dialogu', async ({page}) => {
   await waitDialog(page, false);
 
   await expect(page.locator('#entries details')).toHaveCount(0);
-  await expect(page.locator('#empty')).toBeVisible();
+  // Po wyczyszczeniu dziennik jest znów pusty, więc na telefonie wraca
+  // ekran powitalny zamiast pustej historii.
+  await expect(page.locator('#welcome')).toBeVisible();
 });

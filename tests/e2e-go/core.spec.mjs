@@ -7,8 +7,19 @@ test.beforeEach(async ({}, testInfo) => {
 
 async function openApp(page) {
   await page.goto('/');
-  await expect(page.locator('#measure')).toBeVisible();
-  await expect(page.locator('#measure')).toBeEnabled();
+  // Świeży, pusty dziennik na telefonie pokazuje ekran powitalny zamiast
+  // głównego ekranu; pomiar zaczyna przycisk #welcomeStart.
+  await expect(page.locator('#welcome')).toBeVisible();
+}
+
+async function startMeasurement(page) {
+  const welcomeStart = page.locator('#welcomeStart');
+  if (await welcomeStart.isVisible()) {
+    await welcomeStart.click();
+  } else {
+    await page.locator('#measure').click();
+  }
+  await expect(page.locator('#measure')).toHaveText('Koniec interwału');
 }
 
 async function openHistoryDetails(page) {
@@ -17,8 +28,7 @@ async function openHistoryDetails(page) {
 
 // Zakończony interwał z notatką: Start -> Koniec -> edytor -> Gotowe.
 async function createEntry(page, note) {
-  await page.locator('#measure').click();
-  await expect(page.locator('#measure')).toHaveText('Koniec interwału');
+  await startMeasurement(page);
   await page.locator('#measure').click();
   await expect(page.locator('#editor')).toBeVisible();
   await expect(page.locator('#note')).toBeVisible();
@@ -33,21 +43,22 @@ async function waitControlled(page) {
   await page.waitForFunction(() => navigator.serviceWorker.controller?.state === 'activated');
 }
 
-test('pusty interfejs: brak #stop, Start widoczny i aktywny', async ({page}) => {
+test('pusty interfejs: ekran powitalny zamiast licznika i przycisku Start', async ({page}) => {
   await openApp(page);
   await expect(page.locator('#stop')).toHaveCount(0);
-  await expect(page.locator('#measure')).toBeVisible();
-  await expect(page.locator('#measure')).toBeEnabled();
-  await expect(page.locator('#measure')).toHaveText('Start');
-  await expect(page.locator('#runState')).toBeHidden();
-  await expect(page.locator('#editor')).toBeHidden();
+  await expect(page.locator('#welcomeStart')).toBeVisible();
+  await expect(page.locator('#welcomeStart')).toBeEnabled();
+  await expect(page.locator('#welcomeStart')).toContainText('Rozpocznij pomiar');
+  await expect(page.locator('#measure')).toHaveCount(0);
+  await expect(page.locator('#timer')).toHaveCount(0);
+  await expect(page.locator('#runState')).toHaveCount(0);
+  await expect(page.locator('#editor')).toHaveCount(0);
 });
 
 test('pomiar: Start uruchamia licznik, Koniec otwiera edytor, notatka zostaje po przeładowaniu', async ({page}) => {
   await openApp(page);
-  await page.locator('#measure').click();
+  await startMeasurement(page);
   await expect(page.locator('#runState')).toBeVisible();
-  await expect(page.locator('#measure')).toHaveText('Koniec interwału');
 
   const initialTimer = (await page.locator('#timer').innerText()).trim();
   await expect.poll(async () => (await page.locator('#timer').innerText()).trim()).not.toBe(initialTimer);

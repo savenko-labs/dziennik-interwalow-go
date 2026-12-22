@@ -194,9 +194,6 @@ func (m *Model) exportJSON() {
 	at := m.now()
 	epoch := m.stateEpoch
 	events := []any{}
-	if m.exportLogs && m.metrics != nil {
-		events = m.metrics.Snapshot()
-	}
 
 	var text, warning, label string
 	effectiveRange := "all"
@@ -337,9 +334,31 @@ func (m *Model) exportRangeChanged(value string) {
 	m.dispatch("backup")
 }
 
-func (m *Model) exportLogsChanged(checked bool) {
-	m.exportLogs = checked
-	m.clearEmergency()
+func (m *Model) exportTechnicalLogs() {
+	if m.store == nil || m.metrics == nil {
+		m.backupStatus = "Brak logów technicznych do pobrania."
+		m.dispatch("backup")
+		return
+	}
+	at := m.now()
+	events := m.metrics.Snapshot()
+	if events == nil {
+		events = []any{}
+	}
+	envelope := struct {
+		Format     string  `json:"format"`
+		ExportedAt float64 `json:"exportedAt"`
+		JournalID  string  `json:"journalId"`
+		Events     []any   `json:"events"`
+	}{
+		Format:     "technical-logs/v1",
+		ExportedAt: at,
+		JournalID:  m.state().JournalID,
+		Events:     events,
+	}
+	data, _ := json.Marshal(envelope)
+	downloadJSONFile(string(data), "logi-techniczne", at)
+	m.backupStatus = "Pobrano plik logów technicznych."
 	m.dispatch("backup")
 }
 
@@ -383,18 +402,41 @@ func (m *Model) partialNote(incoming journal.State) string {
 	return s
 }
 
+// reviewNotices appends phone-only import preview notices for timer
+// adoption/preservation and entries the copy will remove. Desktop never
+// shows them; a repeated plan has no removals by contract.
+func (m *Model) reviewNotices(plan journal.ImportPlan, st journal.State) string {
+	if m.desktop {
+		return ""
+	}
+	s := ""
+	if plan.AdoptTimer {
+		s += " Licznik bieżącego pomiaru zostanie przejęty z pliku."
+	} else if plan.IncomingRunning && st.Current != nil && !plan.Repeated {
+		s += " Lokalny licznik bieżącego pomiaru zostanie zachowany; licznik z pliku zostanie zignorowany."
+	}
+	if len(plan.Removals) > 0 {
+		s += fmt.Sprintf(" Kopia usunie %d wpisów, których w niej nie ma.", len(plan.Removals))
+	}
+	return s
+}
+
 func (m *Model) openReview(packet journal.BackupPacket) error {
 	st := m.state()
 	m.reviewPacket = &packet
 	m.reviewBaselineJSON = baselineJSON(st)
 	m.reviewChoices = map[string]string{}
-	plan, err := journal.PlanImport(st, packet)
+	mode := journal.ImportMerge
+	if m.desktop {
+		mode = journal.ImportMergeDesktop
+	}
+	plan, err := journal.PlanImportMode(st, packet, mode)
 	if err != nil {
 		return err
 	}
 	m.reviewPlan = &plan
 	if plan.Repeated {
-		m.reviewSummary = "Ten plik został już przyjęty."
+		m.reviewSummary = "Ten plik został już przyjęty." + m.reviewNotices(plan, st)
 	} else {
 		total := len(plan.Conflicts) + len(plan.CollectionConflicts)
 		s := fmt.Sprintf("W pliku: %d · nowe: %d · zmiany w kolekcjach: %d · konflikty: %d · wcześniej usunięte: %d",
@@ -403,6 +445,7 @@ func (m *Model) openReview(packet journal.BackupPacket) error {
 			s += " · nieaktualne decyzje pominięte: " + strings.Join(plan.Stale, ", ")
 		}
 		s += m.partialNote(packet.Incoming)
+		s += m.reviewNotices(plan, st)
 		m.reviewSummary = s
 	}
 	m.reviewRecover = false
@@ -496,7 +539,7 @@ func (m *Model) sessionOpenHidden() bool {
 }
 
 func (m *Model) persistDisabled() bool {
-	if m.reviewPlan == nil || m.reviewPlan.Repeated {
+	if m.reviewPlan == nil || (m.reviewPlan.Repeated && !m.reviewPlan.AdoptTimer) {
 		return true
 	}
 	chosen := 0
@@ -564,7 +607,7 @@ func (m *Model) persistImport() {
 			m.dispatch("backup")
 			return
 		}
-		if m.reviewPlan != nil && m.reviewPlan.Repeated {
+		if m.reviewPlan != nil && m.reviewPlan.Repeated && !m.reviewPlan.AdoptTimer {
 			return // JS: next === state, silent no-op
 		}
 		if !m.store.Save(next) {
@@ -574,7 +617,6 @@ func (m *Model) persistImport() {
 		}
 		m.stateEpoch++
 		if m.metrics != nil {
-			m.metrics.QueueImported(m.reviewPacket.Events)
 			m.metrics.FinishNote("replaced")
 		}
 		m.noteEntryID = ""
@@ -597,7 +639,7 @@ func (m *Model) openSession() {
 	sess.Incoming.Entries = append([]journal.Entry{}, m.reviewPacket.Incoming.Entries...)
 	m.sessionPacket = &sess
 
-	plan, err := journal.PlanImport(m.state(), *m.reviewPacket)
+	plan, err := journal.PlanImportMode(m.state(), *m.reviewPacket, journal.ImportMergeDesktop)
 	if err != nil {
 		return
 	}
@@ -640,7 +682,7 @@ func (m *Model) sessionSetChoice(index int, choice string) {
 	}
 	entryID := m.sessionPacket.Incoming.Entries[index].ID
 	m.sessionChoices[entryID] = choice
-	plan, err := journal.PlanImport(m.state(), *m.sessionPacket)
+	plan, err := journal.PlanImportMode(m.state(), *m.sessionPacket, journal.ImportMergeDesktop)
 	if err == nil {
 		for _, c := range plan.Conflicts {
 			if c.Local.ID == entryID {

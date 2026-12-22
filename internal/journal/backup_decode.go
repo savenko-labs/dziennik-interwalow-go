@@ -73,6 +73,11 @@ func DecodeBackup(text string) (BackupPacket, error) {
 		return BackupPacket{}, errors.New("Nieobsługiwana wersja danych. Nie zmieniono lokalnych danych.")
 	}
 
+	// Technical logs are not an interval backup; reject before any migration.
+	if format, _ := strVal(backup["format"]); format == "technical-logs/v1" {
+		return BackupPacket{}, errors.New("To jest plik logów technicznych. To nie jest kopią interwałów.")
+	}
+
 	// Recovery archive form.
 	if format, _ := strVal(backup["format"]); format == "journal-recovery/v1" {
 		transformed, err := decodeRecoveryBackup(backup)

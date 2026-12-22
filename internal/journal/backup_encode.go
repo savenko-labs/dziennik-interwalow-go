@@ -37,6 +37,7 @@ func EncodeBackup(state State, at float64, events []any) string {
 	}
 	obj["entries"] = entries
 	obj["lastBackupAt"] = at
+	obj["exportedAt"] = at
 	if events == nil {
 		events = []any{}
 	}

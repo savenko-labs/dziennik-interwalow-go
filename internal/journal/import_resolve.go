@@ -49,14 +49,75 @@ type ImportChoices struct {
 	Collections map[string]CollectionChoice
 }
 
+func cloneSession(s *Session) *Session {
+	if s == nil {
+		return nil
+	}
+	out := *s
+	if s.End != nil {
+		end := *s.End
+		out.End = &end
+	}
+	return &out
+}
+
+func cloneRunning(r *Running) *Running {
+	if r == nil {
+		return nil
+	}
+	out := *r
+	return &out
+}
+
+func appendTakeoverReceipt(lt *LocalTransfer, receipt string) {
+	for _, r := range lt.Receipts {
+		if r == receipt {
+			return
+		}
+	}
+	lt.Receipts = append(lt.Receipts, receipt)
+}
+
 // ResolveImport mirrors resolveImport() from js/exchange.js.
 func ResolveImport(state State, packet BackupPacket, choices ImportChoices, mode ImportMode, at float64, deps Deps) (State, error) {
-	plan, err := PlanImport(state, packet)
+	plan, err := PlanImportMode(state, packet, mode)
 	if err != nil {
 		return State{}, err
 	}
+	window := mode == ImportMerge && !packet.Incoming.Partial && !packet.DecisionsOnly
 	if plan.Repeated {
-		return state, nil
+		if !plan.AdoptTimer {
+			return state, nil
+		}
+		// Adoption-only retry: the packet was already imported, but the
+		// timer could not be taken over then (the local journal was
+		// running). Entries and collections stay untouched; do not record
+		// the packet digest again.
+		next := state
+		var lt LocalTransfer
+		if state.LocalTransfer != nil {
+			lt = *state.LocalTransfer
+			lt.Deleted = append([]string{}, state.LocalTransfer.Deleted...)
+			lt.Receipts = append([]string{}, state.LocalTransfer.Receipts...)
+			if state.LocalTransfer.Snapshot != nil {
+				snap := *state.LocalTransfer.Snapshot
+				lt.Snapshot = &snap
+			}
+			lt.Extra = copyExtra(state.LocalTransfer.Extra)
+		}
+		next.Session = cloneSession(packet.Incoming.Session)
+		next.Current = cloneRunning(packet.Incoming.Current)
+		next.Editor = nil
+		appendTakeoverReceipt(&lt, takeoverReceiptFor(packet.Incoming.Session.Start, packet.Incoming.Current.Start))
+		if at == 0 {
+			at = resolveDeps(deps).Now()
+		}
+		lt.LastImportAt = &at
+		next.LocalTransfer = &lt
+		if err := ValidateBaseObj(GenericFromState(next)); err != nil {
+			return State{}, err
+		}
+		return next, nil
 	}
 	replacements := map[string]Entry{}
 	for _, conflict := range plan.Conflicts {
@@ -69,11 +130,43 @@ func ResolveImport(state State, packet BackupPacket, choices ImportChoices, mode
 		}
 	}
 	entries := make([]Entry, 0, len(state.Entries)+len(plan.Added))
-	for _, e := range state.Entries {
-		if repl, ok := replacements[e.ID]; ok {
-			entries = append(entries, repl)
-		} else {
-			entries = append(entries, e)
+	if window {
+		// Base entries follow the incoming snapshot: replaced by the
+		// incoming version or dropped when absent from it. Protected
+		// entries keep the conflict-replacement logic below.
+		base, _ := windowSets(state, packet)
+		deletedLocal := map[string]bool{}
+		if state.LocalTransfer != nil {
+			for _, id := range state.LocalTransfer.Deleted {
+				deletedLocal[id] = true
+			}
+		}
+		incomingByID := map[string]Entry{}
+		for _, e := range packet.Incoming.Entries {
+			if !deletedLocal[e.ID] {
+				incomingByID[e.ID] = e
+			}
+		}
+		for _, e := range state.Entries {
+			if base[e.ID] {
+				if inc, ok := incomingByID[e.ID]; ok {
+					entries = append(entries, inc)
+				}
+				continue
+			}
+			if repl, ok := replacements[e.ID]; ok {
+				entries = append(entries, repl)
+			} else {
+				entries = append(entries, e)
+			}
+		}
+	} else {
+		for _, e := range state.Entries {
+			if repl, ok := replacements[e.ID]; ok {
+				entries = append(entries, repl)
+			} else {
+				entries = append(entries, e)
+			}
 		}
 	}
 	entries = append(entries, plan.Added...)
@@ -204,7 +297,24 @@ func ResolveImport(state State, packet BackupPacket, choices ImportChoices, mode
 	next.Entries = entries
 	next.LocalTransfer = &lt
 
-	if !packet.DecisionsOnly && !source.Partial && len(source.DeletedEntries) > 0 {
+	// Classifications describe entry IDs (Assignment.ID); drop rows for
+	// entries that did not survive the merge.
+	if mode == ImportMerge && !packet.DecisionsOnly && len(next.Collections.Classifications) > 0 {
+		finalIDs := map[string]bool{}
+		for _, e := range entries {
+			finalIDs[e.ID] = true
+		}
+		filtered := make([]Assignment, 0, len(next.Collections.Classifications))
+		for _, row := range next.Collections.Classifications {
+			if finalIDs[row.ID] {
+				filtered = append(filtered, row)
+			}
+		}
+		next.Collections.Classifications = filtered
+	}
+
+	if !packet.DecisionsOnly && !source.Partial &&
+		(len(source.DeletedEntries) > 0 || (window && len(plan.Removals) > 0)) {
 		retained := map[string]bool{}
 		for _, e := range entries {
 			retained[e.ID] = true
@@ -218,6 +328,9 @@ func ResolveImport(state State, packet BackupPacket, choices ImportChoices, mode
 			}
 		}
 		for _, id := range lt.Deleted {
+			push(id)
+		}
+		for _, id := range plan.Removals {
 			push(id)
 		}
 		for _, id := range source.DeletedEntries {
@@ -236,6 +349,23 @@ func ResolveImport(state State, packet BackupPacket, choices ImportChoices, mode
 		lt.BoundJournal = source.JournalID
 	}
 
+	adoptPair := mode == ImportMerge && !packet.DecisionsOnly &&
+		state.Current == nil && source.Current != nil && source.Session != nil &&
+		!hasTakeoverReceipt(state, packet)
+	if adoptPair {
+		next.Session = cloneSession(source.Session)
+		next.Current = cloneRunning(source.Current)
+		next.Editor = nil
+		appendTakeoverReceipt(&lt, takeoverReceiptFor(source.Session.Start, source.Current.Start))
+	} else if window && next.Editor != nil {
+		for _, id := range plan.Removals {
+			if id == *next.Editor {
+				next.Editor = nil
+				break
+			}
+		}
+	}
+
 	if mode == ImportRecover {
 		if state.Current != nil || len(state.Entries) > 0 || state.Session != nil {
 			return State{}, errors.New("Pomiar można odtworzyć na pustym telefonie.")
@@ -251,5 +381,10 @@ func ResolveImport(state State, packet BackupPacket, choices ImportChoices, mode
 
 	// Re-attach lt in case branch assignments replaced the copy.
 	next.LocalTransfer = &lt
+	if adoptPair {
+		if err := ValidateBaseObj(GenericFromState(next)); err != nil {
+			return State{}, err
+		}
+	}
 	return next, nil
 }

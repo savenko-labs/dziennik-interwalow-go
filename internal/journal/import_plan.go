@@ -1,6 +1,9 @@
 package journal
 
-import "errors"
+import (
+	"errors"
+	"fmt"
+)
 
 // EntryConflict is one entry present on both sides with different content.
 type EntryConflict struct {
@@ -27,7 +30,9 @@ type CollectionConflict struct {
 // Key identifies the conflict for choice maps: Name + NUL + RowID.
 func (c CollectionConflict) Key() string { return c.Name + "\x00" + c.RowID }
 
-// ImportPlan mirrors the importPlan() result from js/exchange.js.
+// ImportPlan mirrors the importPlan() result from js/exchange.js, plus the
+// phone-window fields: the export instant bounding the incoming snapshot,
+// the base entries the window rule may replace/remove, and timer takeover.
 type ImportPlan struct {
 	Added               []Entry
 	Conflicts           []EntryConflict
@@ -40,6 +45,80 @@ type ImportPlan struct {
 	Legacy              bool
 	Digest              string
 	IncomingJournalID   string
+	// ExportInstant is the instant the incoming snapshot was exported;
+	// local changes after it are protected from the window rule.
+	ExportInstant float64
+	// IncomingRunning reports whether the incoming snapshot has a running
+	// measurement; the starts are 0 when absent.
+	IncomingRunning      bool
+	IncomingCurrentStart float64
+	IncomingSessionStart float64
+	// Removals lists local base-set entry IDs absent from the incoming
+	// snapshot, in local entry order (window mode only, never repeated).
+	Removals []string
+	// ProtectedConflicts counts conflicts on entries edited after export.
+	ProtectedConflicts int
+	// AdoptTimer reports that resolving should adopt the incoming running
+	// pair (session+current) onto a local journal without one.
+	AdoptTimer bool
+}
+
+// exportInstant returns when the incoming snapshot was taken: exportedAt
+// (when positive), else lastBackupAt, else the newest incoming entry end,
+// else 0.
+func exportInstant(incoming State) float64 {
+	if incoming.ExportedAt != nil && *incoming.ExportedAt > 0 {
+		return *incoming.ExportedAt
+	}
+	if incoming.LastBackupAt != nil {
+		return *incoming.LastBackupAt
+	}
+	maxEnd := 0.0
+	for _, e := range incoming.Entries {
+		if e.End > maxEnd {
+			maxEnd = e.End
+		}
+	}
+	return maxEnd
+}
+
+// windowSets partitions local entries by the export instant E of the
+// packet: an entry is protected when it was changed after export (End or
+// UpdatedAt past E, UpdatedAt falling back to End), otherwise it is in the
+// base set the incoming snapshot may replace or remove.
+func windowSets(state State, packet BackupPacket) (base, protected map[string]bool) {
+	e := exportInstant(packet.Incoming)
+	base = map[string]bool{}
+	protected = map[string]bool{}
+	for _, entry := range state.Entries {
+		upd := entry.End
+		if entry.UpdatedAt != nil {
+			upd = *entry.UpdatedAt
+		}
+		if entry.End > e || upd > e {
+			protected[entry.ID] = true
+		} else {
+			base[entry.ID] = true
+		}
+	}
+	return base, protected
+}
+
+func takeoverReceiptFor(sessionStart, currentStart float64) string {
+	return fmt.Sprintf("takeover:%d:%d", int64(sessionStart), int64(currentStart))
+}
+
+func hasTakeoverReceipt(state State, packet BackupPacket) bool {
+	if state.LocalTransfer == nil || packet.Incoming.Session == nil || packet.Incoming.Current == nil {
+		return false
+	}
+	receipt := takeoverReceiptFor(packet.Incoming.Session.Start, packet.Incoming.Current.Start)
+	for _, r := range state.LocalTransfer.Receipts {
+		if r == receipt {
+			return true
+		}
+	}
+	return false
 }
 
 func genericRowsByID(rows []any) (map[string]map[string]any, []string) {
@@ -72,8 +151,15 @@ func incomingCollectionsObj(packet BackupPacket) map[string]any {
 	return map[string]any{}
 }
 
-// PlanImport mirrors importPlan() from js/exchange.js.
+// PlanImport mirrors importPlan() from js/exchange.js with merge semantics.
 func PlanImport(state State, packet BackupPacket) (ImportPlan, error) {
+	return PlanImportMode(state, packet, ImportMerge)
+}
+
+// PlanImportMode is PlanImport parameterized by import mode. The window
+// rule (replace/remove base entries, conflicts only for protected ones)
+// applies only to a full merge onto the phone journal.
+func PlanImportMode(state State, packet BackupPacket, mode ImportMode) (ImportPlan, error) {
 	if packet.DecisionsOnly && packet.Incoming.JournalID != state.JournalID {
 		return ImportPlan{}, errors.New("Decyzje pochodzą z innego dziennika.")
 	}
@@ -88,6 +174,15 @@ func PlanImport(state State, packet BackupPacket) (ImportPlan, error) {
 		Legacy:              packet.Legacy,
 		Digest:              packet.Digest,
 		IncomingJournalID:   packet.Incoming.JournalID,
+		ExportInstant:       exportInstant(packet.Incoming),
+		IncomingRunning:     packet.Incoming.Current != nil,
+		Removals:            []string{},
+	}
+	if packet.Incoming.Current != nil {
+		plan.IncomingCurrentStart = packet.Incoming.Current.Start
+	}
+	if packet.Incoming.Session != nil {
+		plan.IncomingSessionStart = packet.Incoming.Session.Start
 	}
 	localEntries := map[string]Entry{}
 	for _, e := range state.Entries {
@@ -110,21 +205,54 @@ func PlanImport(state State, packet BackupPacket) (ImportPlan, error) {
 	}
 	plan.Repeated = repeated
 
+	// Timer takeover is computed regardless of repetition: a repeated
+	// packet whose timer was never adopted (local was running then) can
+	// still adopt it on a later retry. Once a takeover receipt for this
+	// pair exists, no packet may adopt the same pair again.
+	plan.AdoptTimer = mode == ImportMerge && !packet.DecisionsOnly &&
+		state.Current == nil && packet.Incoming.Current != nil && packet.Incoming.Session != nil &&
+		!hasTakeoverReceipt(state, packet)
+
+	window := mode == ImportMerge && !packet.Incoming.Partial && !packet.DecisionsOnly
+	var base, protected map[string]bool
+	if window {
+		base, protected = windowSets(state, packet)
+	}
+
 	if !repeated {
+		incomingIDs := map[string]bool{}
 		for _, entry := range packet.Incoming.Entries {
 			current, exists := localEntries[entry.ID]
 			if deleted[entry.ID] {
 				plan.Skipped++
 				continue
 			}
+			// Only a non-skipped incoming entry keeps its local base-set
+			// counterpart from being counted as a removal.
+			incomingIDs[entry.ID] = true
 			if !exists {
 				plan.Added = append(plan.Added, entry)
+				continue
+			}
+			if window && base[entry.ID] {
+				// Unchanged since export: resolving replaces it with the
+				// incoming version without a conflict.
 				continue
 			}
 			localCanon := canonicalStringify(LegacyRecordObj(GenericFromEntry(current)))
 			incomingCanon := canonicalStringify(LegacyRecordObj(GenericFromEntry(entry)))
 			if localCanon != incomingCanon {
 				plan.Conflicts = append(plan.Conflicts, EntryConflict{Local: current, Incoming: entry})
+				if window && protected[entry.ID] {
+					plan.ProtectedConflicts++
+				}
+			}
+		}
+		if window {
+			for _, entry := range state.Entries {
+				if base[entry.ID] && !incomingIDs[entry.ID] {
+					plan.Removals = append(plan.Removals, entry.ID)
+				}
 			}
 		}
 	}

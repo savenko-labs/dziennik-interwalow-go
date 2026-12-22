@@ -7,13 +7,23 @@ test.beforeEach(async ({}, testInfo) => {
 
 async function openApp(page) {
   await page.goto('/');
-  await expect(page.locator('#measure')).toBeVisible();
-  await expect(page.locator('#measure')).toBeEnabled();
+  // Świeży, pusty dziennik na telefonie pokazuje ekran powitalny zamiast
+  // głównego ekranu; pomiar zaczyna przycisk #welcomeStart.
+  await expect(page.locator('#welcome')).toBeVisible();
+}
+
+async function startMeasurement(page) {
+  const welcomeStart = page.locator('#welcomeStart');
+  if (await welcomeStart.isVisible()) {
+    await welcomeStart.click();
+  } else {
+    await page.locator('#measure').click();
+  }
+  await expect(page.locator('#measure')).toHaveText('Koniec interwału');
 }
 
 async function createEntry(page, note) {
-  await page.locator('#measure').click();
-  await expect(page.locator('#measure')).toHaveText('Koniec interwału');
+  await startMeasurement(page);
   await page.locator('#measure').click();
   await expect(page.locator('#editor')).toBeVisible();
   await page.locator('#note').fill(note);

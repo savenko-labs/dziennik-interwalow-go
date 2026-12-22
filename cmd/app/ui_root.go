@@ -30,6 +30,18 @@ func (r *Root) Render() app.UI {
 	// the end of <main> instead of as body siblings; as top-layer dialogs
 	// this is invisible to users, CSS and tests. The "desktop" body class
 	// is toggled through the interop layer on load.
+	if m.welcomeVisible() {
+		return app.Main().Body(
+			&HeaderC{M: m},
+			&StorageErrorC{M: m},
+			&AppUpdateC{M: m},
+			&WelcomeC{M: m},
+			&MessageC{M: m},
+			&ReviewC{M: m},
+			&SessionViewC{M: m},
+			&ConfirmDialogC{M: m},
+		)
+	}
 	return app.Main().Body(
 		&HeaderC{M: m},
 		&StorageErrorC{M: m},

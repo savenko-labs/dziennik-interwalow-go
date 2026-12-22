@@ -45,16 +45,10 @@ func (c *BackupPanelC) Render() app.UI {
 					app.Option().Value("day").Selected(m.exportRange == "day").Text(m.dayOptionLabel()),
 				),
 			app.P().ID("exportRangeHint").Class("muted", "backup-hint").Text(m.rangeHintText()),
-			app.Label().Class("check").For("exportLogs").Body(
-				app.Input().Type("checkbox").ID("exportLogs").Checked(m.exportLogs).Disabled(future).
-					OnChange(func(ctx app.Context, e app.Event) {
-						m.exportLogsChanged(ctx.JSSrc().Get("checked").Bool())
-					}),
-				app.Span().Text("Dołącz logi techniczne (events)"),
-			),
-			app.P().Class("muted", "backup-hint").Text("Domyślnie logi są pomijane. Włącz je tylko wtedy, gdy chcesz zachować techniczny zapis użycia aplikacji."),
 			app.Button().ID("downloadFile").Class("backup-primary").Disabled(broken && !future).Text("Pobierz JSON").
 				OnClick(func(ctx app.Context, e app.Event) { m.exportJSON() }),
+			app.Button().ID("downloadLogs").Disabled(broken && !future).Text("Eksport logów technicznych").
+				OnClick(func(ctx app.Context, e app.Event) { m.exportTechnicalLogs() }),
 			app.P().ID("backupStatus").Role("status").Aria("live", "polite").Text(m.backupStatus),
 			app.Details().ID("manualBackup").Open(m.manualOpen).OnToggle(toggleSync(&m.manualOpen)).Body(
 				app.Summary().Text("Gdy pobranie pliku nie zadziałało — skopiuj kopię ręcznie"),
@@ -271,7 +265,7 @@ func (c *SessionViewC) Render() app.UI {
 	cards := []app.UI{}
 	if m.sessionPacket != nil {
 		alt := map[string]bool{}
-		if plan, err := journal.PlanImport(m.state(), *m.sessionPacket); err == nil {
+		if plan, err := journal.PlanImportMode(m.state(), *m.sessionPacket, journal.ImportMergeDesktop); err == nil {
 			for _, cf := range plan.Conflicts {
 				alt[cf.Local.ID] = true
 			}

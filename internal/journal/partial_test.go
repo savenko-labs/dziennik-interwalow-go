@@ -313,8 +313,10 @@ func TestPartialRoundTripNoPartialFieldsLocally(t *testing.T) {
 	if next.Partial || next.ExportedAt != nil || next.ExportRange != "" {
 		t.Error("partial fields leaked into local state")
 	}
-	if next.Current != nil {
-		t.Error("current must stay null without recover")
+	// Merge onto a journal without a running measurement adopts the pair
+	// carried by the partial packet.
+	if next.Current == nil || next.Current.Start != base.Current.Start {
+		t.Error("merge should adopt source current")
 	}
 }
 

@@ -9,7 +9,11 @@ import (
 func exchangeFixture() (State, State, BackupPacket) {
 	deps := fixedDeps(1000)
 	local := FreshState(deps)
-	local.Entries = []Entry{testEntry("a", 10, 20, "stara")}
+	// UpdatedAt past the packet export instant (100) keeps "a" in the
+	// protected set, so the window rule leaves it a real conflict.
+	localA := testEntry("a", 10, 20, "stara")
+	localA.UpdatedAt = float64Ptr(150)
+	local.Entries = []Entry{localA}
 	local.Editor = strPtrCopy("a")
 	local.Session = &Session{Start: 1}
 	local.Current = &Running{Start: 3}
@@ -198,8 +202,12 @@ func TestRecoverRules(t *testing.T) {
 	deps := fixedDeps(3000)
 	next, err := ResolveImport(FreshState(deps), packet, ImportChoices{}, ImportMerge, 1, Deps{})
 	mustNoErr(t, err)
-	if next.Current != nil {
-		t.Error("without recover, current must stay null")
+	// Merge onto a journal without a running measurement adopts the pair.
+	if next.Current == nil || next.Current.Start != source.Current.Start {
+		t.Error("merge should adopt source current")
+	}
+	if next.Session == nil || next.Session.Start != source.Session.Start {
+		t.Error("merge should adopt source session")
 	}
 	recovered, err := ResolveImport(FreshState(deps), packet, ImportChoices{}, ImportRecover, 1, Deps{})
 	mustNoErr(t, err)
