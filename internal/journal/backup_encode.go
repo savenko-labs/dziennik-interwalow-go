@@ -2,7 +2,26 @@ package journal
 
 // EncodeBackup mirrors encodeBackup() from js/exchange.js: strips
 // localTransfer, keeps only non-empty collections, upgrades entries.
+// Every exported entry carries an ai template (when it has none) and the
+// file carries an aiGuide hint, so it is self-describing for an external AI.
 func EncodeBackup(state State, at float64, events []any) string {
+	return encodeBackup(state, at, events, true)
+}
+
+func encodeBackupEntry(e Entry) map[string]any {
+	upgraded := UpgradeEntry(e)
+	generic := GenericFromEntry(upgraded)
+	if upgraded.AI == nil || IsEmptyEntryAI(upgraded.AI) {
+		// One canonical empty shape keeps the packet digest stable
+		// across encode/decode round-trips.
+		generic["ai"] = AITemplateObj()
+	} else {
+		ensureAITemplate(generic)
+	}
+	return generic
+}
+
+func encodeBackup(state State, at float64, events []any, withGuide bool) string {
 	obj := GenericFromState(state)
 	delete(obj, "localTransfer")
 
@@ -33,9 +52,12 @@ func EncodeBackup(state State, at float64, events []any) string {
 
 	entries := make([]any, 0, len(state.Entries))
 	for _, e := range state.Entries {
-		entries = append(entries, GenericFromEntry(UpgradeEntry(e)))
+		entries = append(entries, encodeBackupEntry(e))
 	}
 	obj["entries"] = entries
+	if withGuide {
+		obj["aiGuide"] = AIGuideObj()
+	}
 	obj["lastBackupAt"] = at
 	obj["exportedAt"] = at
 	if events == nil {
@@ -122,7 +144,7 @@ func EncodePartialBackup(state State, rangeStr string, at float64, events []any,
 
 	entries := make([]any, 0, len(selected))
 	for _, e := range selected {
-		entries = append(entries, GenericFromEntry(UpgradeEntry(e)))
+		entries = append(entries, encodeBackupEntry(e))
 	}
 	var sessionAny any
 	if state.Session != nil {
@@ -158,6 +180,7 @@ func EncodePartialBackup(state State, rangeStr string, at float64, events []any,
 		"exportRange":    rangeStr,
 		"exportedAt":     at,
 		"events":         events,
+		"aiGuide":        AIGuideObj(),
 	}
 	return marshalPrettyNoEscape(obj), true
 }
@@ -196,5 +219,5 @@ func EncodeDecisions(state State, at float64) string {
 		Manifest:      manifest,
 		Collections:   coll,
 	}
-	return EncodeBackup(temp, at, []any{})
+	return encodeBackup(temp, at, []any{}, false)
 }

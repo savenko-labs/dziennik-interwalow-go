@@ -84,19 +84,13 @@ func (c *AnalysisC) Render() app.UI {
 				app.Button().ID("closeAnalysis").Text("Wróć do dziennika").
 					OnClick(func(ctx app.Context, e app.Event) { m.closeAnalysisDialog() }),
 			),
-			app.Label().Body(
-				app.Text("Dzień "),
-				app.Input().Type("date").ID("axisDate").Value(m.axisDate).
-					OnChange(func(ctx app.Context, e app.Event) {
-						m.axisDateChanged(ctx.JSSrc().Get("value").String())
-					}).
-					OnInput(func(ctx app.Context, e app.Event) {
-						m.axisDateChanged(ctx.JSSrc().Get("value").String())
-					}),
+			m.atlasTabsNav(),
+			m.atlasTabBody(),
+			app.Details().Body(
+				app.Summary().Text("Oś dnia (klasyfikacja)"),
+				app.Div().ID("axisBar").Aria("label", "Oś dnia").Body(barSpans...),
+				app.Div().ID("axisParts").Body(partRows...),
 			),
-			app.P().ID("axisSummary").Text(m.axisSummary),
-			app.Div().ID("axisBar").Aria("label", "Oś dnia").Body(barSpans...),
-			app.Div().ID("axisParts").Body(partRows...),
 			app.Details().Body(
 				app.Summary().Text("Klastry i źródła"),
 				labeledInput("Szukaj nazwy lub aliasu ", app.Input().Type("search").ID("clusterSearch").Value(m.clusterSearch).

@@ -341,6 +341,7 @@ func StampRevision(prevID string, now float64, uuid string) (prev *string, rev s
 func ReviseEntry(old Entry, note, tag string, blocked bool, now float64, uuid string) Entry {
 	out := old
 	out.Extra = copyExtra(old.Extra)
+	out.AI = CloneEntryAI(old.AI)
 	out.Note = note
 	out.Tag = tag
 	out.Blocked = blocked

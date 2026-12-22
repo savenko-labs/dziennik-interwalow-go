@@ -400,6 +400,15 @@ func (m *Model) openReview(packet journal.BackupPacket) error {
 		if len(plan.Stale) > 0 {
 			s += " · nieaktualne decyzje pominięte: " + strings.Join(plan.Stale, ", ")
 		}
+		if len(plan.AIUpdates) > 0 {
+			s += fmt.Sprintf(" · ocena AI dopisze się do %d wpisów", len(plan.AIUpdates))
+		}
+		if plan.AIIgnoredCoreDiff > 0 {
+			s += fmt.Sprintf(" · różnice treści lub czasu zignorowane: %d wpisów", plan.AIIgnoredCoreDiff)
+		}
+		if plan.AIInvalid > 0 {
+			s += fmt.Sprintf(" · nieprawidłowa ocena AI pominięta: %d wpisów", plan.AIInvalid)
+		}
 		s += m.partialNote(packet.Incoming)
 		s += m.reviewNotices(plan, st)
 		m.reviewSummary = s

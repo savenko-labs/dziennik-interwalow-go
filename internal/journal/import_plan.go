@@ -61,6 +61,26 @@ type ImportPlan struct {
 	// AdoptTimer reports that resolving should adopt the incoming running
 	// pair (session+current) onto a local journal without one.
 	AdoptTimer bool
+	// AIUpdates are incoming entries whose valid, non-empty ai block must
+	// be applied onto the matching local entry (same id) without touching
+	// note/times/tag/blocked or the entry revision. AI-only differences
+	// never become conflicts.
+	AIUpdates []Entry
+	// AIIgnoredCoreDiff counts AI updates whose incoming core fields
+	// (note/start/end/tag/blocked) also differed and were ignored in
+	// favor of the local entry.
+	AIIgnoredCoreDiff int
+	// AIInvalid counts matched entries whose ai block was invalid and
+	// therefore skipped (data stays intact, count shown in preview).
+	AIInvalid int
+}
+
+// coreCanonWithoutAI is the conflict comparison with the ai block stripped:
+// an ai-only difference is enrichment, not a conflict.
+func coreCanonWithoutAI(e Entry) string {
+	generic := GenericFromEntry(e)
+	delete(generic, "ai")
+	return canonicalStringify(LegacyRecordObj(generic))
 }
 
 // exportInstant returns when the incoming snapshot was taken: exportedAt
@@ -234,13 +254,26 @@ func PlanImportMode(state State, packet BackupPacket, mode ImportMode) (ImportPl
 				plan.Added = append(plan.Added, entry)
 				continue
 			}
+			// AI enrichment applies onto the local entry in every mode,
+			// including when the core also conflicts (the local core then
+			// stays unless the user picks the incoming core).
+			if entry.AI != nil && !IsEmptyEntryAI(entry.AI) {
+				if ValidateEntryAI(entry.AI) == "" {
+					plan.AIUpdates = append(plan.AIUpdates, entry)
+					if coreCanonWithoutAI(current) != coreCanonWithoutAI(entry) {
+						plan.AIIgnoredCoreDiff++
+					}
+				} else {
+					plan.AIInvalid++
+				}
+			}
 			if window && base[entry.ID] {
 				// Unchanged since export: resolving replaces it with the
 				// incoming version without a conflict.
 				continue
 			}
-			localCanon := canonicalStringify(LegacyRecordObj(GenericFromEntry(current)))
-			incomingCanon := canonicalStringify(LegacyRecordObj(GenericFromEntry(entry)))
+			localCanon := coreCanonWithoutAI(current)
+			incomingCanon := coreCanonWithoutAI(entry)
 			if localCanon != incomingCanon {
 				plan.Conflicts = append(plan.Conflicts, EntryConflict{Local: current, Incoming: entry})
 				if window && protected[entry.ID] {

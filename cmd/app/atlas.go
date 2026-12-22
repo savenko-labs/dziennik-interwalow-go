@@ -124,6 +124,10 @@ func (m *Model) openAnalysis() {
 		day = journal.FormatDate(at, localLoc())
 	}
 	m.axisDate = day
+	m.ensureTabDefaults()
+	if m.expandedEntryID == "" {
+		m.hourSelSet = false
+	}
 	m.redrawAnalysisCleared()
 	m.analysisOpen = true
 	m.dispatch("analysis")

@@ -23,10 +23,11 @@ type Entry struct {
 	RevisionID         string                     `json:"revisionId,omitempty"`
 	PreviousRevisionID *string                    `json:"previousRevisionId"`
 	UpdatedAt          *float64                   `json:"updatedAt,omitempty"`
+	AI                 *EntryAI                   `json:"ai,omitempty"`
 	Extra              map[string]json.RawMessage `json:"-"`
 }
 
-var entryKnown = knownKeys("id", "start", "end", "note", "tag", "blocked", "revisionId", "previousRevisionId", "updatedAt")
+var entryKnown = knownKeys("id", "start", "end", "note", "tag", "blocked", "revisionId", "previousRevisionId", "updatedAt", "ai")
 
 func (e Entry) MarshalJSON() ([]byte, error) {
 	type Alias Entry

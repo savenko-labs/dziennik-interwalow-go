@@ -155,7 +155,7 @@ func visibleHistoryDays(st journal.State, desktop bool, searchQuery string, now 
 	if desktop {
 		query := strings.TrimSpace(journal.PLLower(searchQuery))
 		for _, e := range st.Entries {
-			if strings.Contains(journal.PLLower(e.Note+" "+e.Tag), query) {
+			if strings.Contains(journal.PLLower(e.Note+" "+e.Tag+" "+journal.AITitle(e)), query) {
 				visibleEntries = append(visibleEntries, e)
 			}
 		}
@@ -269,12 +269,16 @@ func (m *Model) entryRow(part journal.DayPart) app.UI {
 
 	children := []app.UI{}
 	rowStyle := ""
+	clusterName := ""
 	if !part.Running {
 		if a := m.currentAssignmentFor(entry); a != nil && a.Kind == "single" && len(a.ClusterIDs) > 0 {
 			if cl := findCluster(st.Collections.Clusters, a.ClusterIDs[0]); cl != nil {
-				children = append(children, app.Span().Class("entry-meta").Text(cl.Name))
+				clusterName = cl.Name
 				rowStyle = "border-inline-start:5px solid " + cl.Color
 			}
+		}
+		if w := journal.AIWorth(entry); w != "" {
+			rowStyle = "border-inline-start:5px solid " + worthColors[w]
 		}
 	}
 
@@ -290,7 +294,20 @@ func (m *Model) entryRow(part journal.DayPart) app.UI {
 	)
 	children = append(children, head)
 
-	if !part.Running && (entry.Note != entry.Tag || entry.Tag == "") {
+	aiTitle := ""
+	if !part.Running {
+		aiTitle = journal.AITitle(entry)
+	}
+	displayTitle := aiTitle
+	if displayTitle == "" {
+		displayTitle = clusterName
+	}
+	if !part.Running && displayTitle != "" {
+		children = append(children, app.Span().Class("entry-title").Text(displayTitle))
+		if entry.Note != "" && entry.Note != displayTitle && entry.Note != entry.Tag {
+			children = append(children, app.Span().Class("entry-note muted").Text(entry.Note))
+		}
+	} else if !part.Running && (entry.Note != entry.Tag || entry.Tag == "") {
 		cls := "entry-note"
 		text := entry.Note
 		if text == "" {
@@ -318,6 +335,14 @@ func (m *Model) entryRow(part journal.DayPart) app.UI {
 	}
 	if part.Running || part.End-entry.Start >= longIntervalMs {
 		meta = append(meta, app.Span().Hidden(part.End-entry.Start < longIntervalMs).Text("długi interwał"))
+	}
+	if !part.Running && entry.AI != nil {
+		if entry.AI.Achievement != nil {
+			meta = append(meta, app.Span().Class("badge-star").Text("★ "+starText(entry.AI.Achievement.Stars)))
+		}
+		if entry.AI.Mixed {
+			meta = append(meta, app.Span().Class("badge-mixed").Text("mieszane"))
+		}
 	}
 	if len(meta) > 0 {
 		children = append(children, app.Span().Class("entry-meta").Body(meta...))

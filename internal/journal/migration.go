@@ -37,6 +37,7 @@ func UpgradeEntry(e Entry) Entry {
 		return e
 	}
 	out := e
+	out.AI = CloneEntryAI(e.AI)
 	out.Extra = deleteExtraKey(e.Extra, "revisionId", "previousRevisionId", "updatedAt")
 	out.RevisionID = legacyHashHex(e.ID, e.Start, e.End, e.Note, e.Tag, e.Blocked)
 	out.PreviousRevisionID = nil

@@ -90,6 +90,22 @@ type Model struct {
 	assignSegments      []segEdit
 	assignRevision      string
 
+	// --- analytics hub tabs ---
+	analysisTab     string // day | activities | trends | progress
+	hourMetric      string // intensity | novelty | progress
+	selectedHour    int
+	hourSelSet      bool
+	expandedEntryID string // day tab expanded entry (cross-link target)
+	activityQuery   string
+	expandedActivID string
+	trendMode       string // week | month
+	trendOffset     int
+	trendShowPrev   bool
+	progressMode    string // month | all
+	progressOffset  int
+	progressArea    string
+	patternsKey     string // expanded "from->to" pattern, "" = none
+
 	aiPage             string
 	aiPageOptions      []aiPageOption
 	aiRequestPanelOpen bool

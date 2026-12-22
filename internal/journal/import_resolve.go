@@ -180,6 +180,61 @@ func ResolveImport(state State, packet BackupPacket, choices ImportChoices, mode
 		return PLCompare(entries[i].ID, entries[j].ID) < 0
 	})
 
+	// AI enrichment: invalid blocks are dropped (never stored); planned
+	// updates install the incoming ai onto the surviving local entry
+	// without touching revision fields; a nil/empty incoming ai preserves
+	// a real local block (window replacement must not erase it).
+	for i := range entries {
+		if entries[i].AI != nil && ValidateEntryAI(entries[i].AI) != "" {
+			entries[i].AI = nil
+		}
+	}
+	byID := map[string]int{}
+	for i := range entries {
+		byID[entries[i].ID] = i
+	}
+	localByID := map[string]Entry{}
+	for _, e := range state.Entries {
+		localByID[e.ID] = e
+	}
+	// In window mode a base entry is replaced wholesale by the incoming
+	// snapshot. For enriched entries the local core (note/times/tag/
+	// blocked and revision stamps) must survive: only ai is applied.
+	var baseSet map[string]bool
+	if window {
+		baseSet, _ = windowSets(state, packet)
+	}
+	for _, upd := range plan.AIUpdates {
+		if idx, ok := byID[upd.ID]; ok {
+			entries[idx].AI = CloneEntryAI(upd.AI)
+			if baseSet[upd.ID] {
+				if local, hasLocal := localByID[upd.ID]; hasLocal {
+					entries[idx].Start = local.Start
+					entries[idx].End = local.End
+					entries[idx].Note = local.Note
+					entries[idx].Tag = local.Tag
+					entries[idx].Blocked = local.Blocked
+					entries[idx].RevisionID = local.RevisionID
+					entries[idx].PreviousRevisionID = local.PreviousRevisionID
+					entries[idx].UpdatedAt = local.UpdatedAt
+				}
+			}
+		}
+	}
+	incomingIDs := map[string]bool{}
+	for _, e := range packet.Incoming.Entries {
+		incomingIDs[e.ID] = true
+	}
+	for i := range entries {
+		if !IsEmptyEntryAI(entries[i].AI) {
+			continue
+		}
+		local, hasLocal := localByID[entries[i].ID]
+		if hasLocal && incomingIDs[entries[i].ID] && !IsEmptyEntryAI(local.AI) {
+			entries[i].AI = CloneEntryAI(local.AI)
+		}
+	}
+
 	var lt LocalTransfer
 	if state.LocalTransfer != nil {
 		lt = *state.LocalTransfer
