@@ -157,5 +157,4 @@ step('node --check (tools i konfiguracje)', () => {
 });
 
 cleanup();
-console.log('\nUwaga: stare testy JS (tests/*.test.mjs) zastępują testy Go i nie są uruchamiane.');
 console.log(`check OK (Go): gofmt, vet, go test, wasm ${formatMiB(wasmSize)}, dist ${distFileCount} files`);
