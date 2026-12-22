@@ -8,7 +8,7 @@ Po każdej zmianie plików w `private/` Lead robi commit w osobnym lokalnym repo
 
 ## Projekt i zasady pracy
 
-„Dziennik interwałów” to osobista PWA do śledzenia czasu (Android, obsługa jedną ręką), też projekt portfolio. To eksperymentalny wariant Go + WASM (go-app), bez bibliotek JS i CDN; logika aplikacji jest w Go (`cmd/app`, `internal/journal`), JS tylko jako wygenerowany bootstrap. Wdrożenie: Cloudflare Workers Static Assets pod stałym adresem w roocie originu (dane są przypisane do origin, adres nie może się zmienić). Wizję i architekturę czytaj z `private/architecture.md` i `private/pomysly.md`; architektura jest źródłem prawdy. Sprzeczności między architekturą a kodem zgłaszaj w raporcie.
+„Dziennik interwałów” to osobista PWA do śledzenia czasu (Android, obsługa jedną ręką), też projekt portfolio. To eksperymentalny wariant Go + WASM (go-app), bez bibliotek JS i CDN; logika aplikacji jest w Go (`cmd/app`, `internal/journal`), JS tylko jako wygenerowany bootstrap. Wdrożenie: Cloudflare Workers Static Assets pod stałym adresem w roocie originu (dane są przypisane do origin, adres nie może się zmienić). Wizję docelową czytaj z `private/architecture.md` (oznaczoną jako wizję, nie opis bieżącego stanu) i `private/pomysly.md`; opis zaimplementowanego systemu jest w `docs/architecture.md`. Sprzeczności między wizją a kodem zgłaszaj w raporcie.
 
 - **Dane użytkownika są najważniejsze.** Zmiany schematu tylko z migracją i zgodnością ze starymi kopiami JSON (w tym `backup-testowy.json`). Zapis nie może nadpisać danych nowszej wersji. Import niczego nie zapisuje przed podglądem i potwierdzeniem.
 - **Offline-first.** Aplikacja ma działać w trybie samolotowym; wersję release stempluje `tools/build.sh` (hash źródeł i wasm).
