@@ -1,6 +1,6 @@
 # Dziennik interwałów 2 (Go + WASM)
 
-Osobista PWA do śledzenia czasu, projektowana przede wszystkim pod Androida i obsługę jedną ręką.
+Osobista PWA do śledzenia czasu, projektowana przede wszystkim pod Androida.
 To eksperymentalny wariant przepisany na Go + WASM (go-app) istniejącej aplikacji w JS; oryginał pozostaje niezależny.
 Dane należą do originu, pod którym aplikacja jest serwowana, więc adres wdrożenia jest stały.
 Licencja: all rights reserved (zob. `LICENSE`).
