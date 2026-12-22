@@ -33,29 +33,26 @@ func (c *BackupPanelC) Render() app.UI {
 		OnToggle(toggleSync(&m.backupPanelOpen)).
 		Body(
 			app.Summary().Text("Ustawienia i dane"),
-			app.P().Class("field-label").Text("Kopia zapasowa"),
 			app.Label().Class("field-label").For("exportRange").Text("Zakres pobieranego JSON-a"),
 			app.Select().ID("exportRange").Disabled(future).
 				OnChange(func(ctx app.Context, e app.Event) {
 					m.exportRangeChanged(ctx.JSSrc().Get("value").String())
 				}).
 				Body(
-					app.Option().Value("all").Selected(m.exportRange == "all").Text("Cała historia — pełna kopia do odtworzenia"),
+					app.Option().Value("all").Selected(m.exportRange == "all").Text("Cała historia (pełna kopia)"),
 					app.Option().Value("since").Selected(m.exportRange == "since").Text(m.sinceOptionLabel()),
 					app.Option().Value("day").Selected(m.exportRange == "day").Text(m.dayOptionLabel()),
 				),
-			app.P().ID("exportRangeHint").Class("muted", "backup-hint").Text(m.rangeHintText()),
 			app.Button().ID("downloadFile").Class("backup-action", "backup-primary").Disabled(broken && !future).Text("Pobierz JSON").
 				OnClick(func(ctx app.Context, e app.Event) { m.exportJSON() }),
 			app.Button().ID("downloadLogs").Class("backup-action").Disabled(broken && !future).Text("Eksport logów technicznych").
 				OnClick(func(ctx app.Context, e app.Event) { m.exportTechnicalLogs() }),
 			app.P().ID("backupStatus").Role("status").Aria("live", "polite").Text(m.backupStatus),
-			app.P().ID("lastBackupStatus").Class("muted").Text(m.lastBackupTextAt()),
+			app.P().ID("lastBackupStatus").Class("muted", "backup-meta").Text(m.lastBackupTextAt()),
 			app.Details().ID("advancedPanel").Open(m.advancedOpen).
 				OnToggle(toggleSync(&m.advancedOpen)).Body(
 				app.Summary().Text("Przywracanie i usuwanie danych"),
 				app.Div().Hidden(broken).Body(
-					app.P().Class("field-label").Text("Przywróć z kopii"),
 					app.Label().Class("field-label").For("importFile").Text("Wybierz plik JSON lub TXT albo przeciągnij go do okna"),
 					app.Input().Type("file").ID("importFile").Accept(".json,application/json,.txt,text/plain").
 						OnChange(func(ctx app.Context, e app.Event) { m.importFileChanged() }),
@@ -64,16 +61,16 @@ func (c *BackupPanelC) Render() app.UI {
 						OnInput(func(ctx app.Context, e app.Event) {
 							m.importText = ctx.JSSrc().Get("value").String()
 						}),
-					app.Button().ID("importBackup").Disabled(broken).Text("Sprawdź kopię").
+					app.Button().ID("importBackup").Class("backup-action").Disabled(broken).Text("Sprawdź kopię").
 						OnClick(func(ctx app.Context, e app.Event) { m.importPasteClick() }),
 					app.P().ID("importStatus").Role("status").Aria("live", "polite").Text(m.importStatus),
 				),
-				app.P().Class("field-label").Text("Usuń dane z tego urządzenia"),
-				app.Button().ID("clear").Disabled(future).Text("Wyczyść wszystko").
+				app.P().Class("field-label", "backup-danger-label").Text("Usuń dane z tego urządzenia"),
+				app.Button().ID("clear").Class("backup-action").Disabled(future).Text("Wyczyść wszystko").
 					OnClick(func(ctx app.Context, e app.Event) { m.clearClick() }),
 			),
-			app.P().ID("persistenceStatus").Class("muted").Role("status").Text(m.persistenceText),
-			app.P().Class("muted").Body(
+			app.P().ID("persistenceStatus").Class("muted", "backup-meta").Role("status").Text(m.persistenceText),
+			app.P().Class("muted", "backup-meta").Body(
 				app.Text("Wersja aplikacji "),
 				app.Span().ID("appRelease").Text(releaseVersion()),
 			),

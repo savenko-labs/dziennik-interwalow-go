@@ -71,11 +71,16 @@ input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--ink); }
 #backupPanel { margin-bottom: 12px; }
 #backupPanel > summary, #advancedPanel > summary { display: list-item; }
 #downloadFile { scroll-margin-block: 12px 80px; }
-.backup-action { width: 100%; min-height: 52px; }
+.backup-action { width: 100%; min-height: 52px; margin-top: 8px; }
 .backup-primary { color: #fff; background: var(--accent); border-color: var(--accent); }
-.backup-hint { margin: 4px 0 4px; font-size: .875rem; }
+#backupPanel select, #backupPanel input[type="file"] { display: block; width: 100%; min-height: 52px; font: inherit; color: inherit; }
+#backupPanel select { padding: 8px 12px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+#backupPanel input[type="file"] { margin: 0; padding: 10px 0; }
+#backupPanel .field-label { margin: 16px 0 8px; }
+#backupPanel > .field-label:first-of-type { margin-top: 4px; }
+#advancedPanel .backup-danger-label { border-top: 1px solid var(--rule); margin-top: 20px; padding-top: 16px; }
+.backup-meta { font-size: .875rem; line-height: 1.25rem; margin: 8px 0; }
 #importJson { min-height: 8rem; font: .875rem/1.5 ui-monospace,monospace; }
-#importBackup { margin-top: 8px; }
 #storageError { border: 2px solid var(--line); padding: 12px; }
 #storageError, #dialogText, #importStatus { white-space: pre-line; }
 #message:empty, #backupStatus:empty, #importStatus:empty { margin: 0; }

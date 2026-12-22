@@ -257,19 +257,6 @@ func (m *Model) exportJSON() {
 
 // --- export option texts (js/transfer-ui.js + js/presentation.js) ---------------
 
-func (m *Model) rangeHintText() string {
-	st := m.state()
-	marker := analysisCopiedAt(st)
-	switch {
-	case m.exportRange == "all":
-		return "Ten plik odtwarza cały dziennik. Udana pełna kopia usuwa przypomnienie o zaległej kopii."
-	case m.exportRange == "since" && marker == nil:
-		return "Brak daty ostatniego częściowego pobrania: zostanie pobrana cała historia jako pełna kopia."
-	default:
-		return "Zostanie pobrany tylko wybrany zakres. To nie jest pełna kopia i nie usuwa przypomnienia o zaległej kopii."
-	}
-}
-
 func (m *Model) sinceOptionLabel() string {
 	marker := analysisCopiedAt(m.state())
 	if marker == nil {

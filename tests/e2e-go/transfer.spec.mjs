@@ -185,3 +185,33 @@ test('wyczyść wszystko w dwóch krokach dialogu', async ({page}) => {
   // ekran powitalny zamiast pustej historii.
   await expect(page.locator('#welcome')).toBeVisible();
 });
+
+test('panel kopii: kontrolki mają jednakowy rozmiar', async ({page}) => {
+  await openApp(page);
+  await createEntry(page, 'Rozmiary panelu e2e');
+  await openRestore(page);
+
+  const ids = ['#exportRange', '#downloadFile', '#downloadLogs', '#importBackup', '#clear'];
+  // Jedno położenie scrolla dla wszystkich pomiarów: boundingBox liczy
+  // pozycję względem viewportu, więc scroll między elementami
+  // zepsułby porównanie odstępu.
+  await page.locator('#backupPanel > summary').scrollIntoViewIfNeeded();
+  const boxes = {};
+  for (const id of ids) {
+    const locator = page.locator(id);
+    await expect(locator).toBeVisible();
+    boxes[id] = await locator.boundingBox();
+    expect(boxes[id], `${id} boundingBox`).not.toBeNull();
+  }
+
+  const widths = ids.map(id => boxes[id].width);
+  const heights = ids.map(id => boxes[id].height);
+  for (const id of ids) {
+    expect(Math.abs(boxes[id].width - widths[0]), `${id} width vs #exportRange`).toBeLessThanOrEqual(1);
+    expect(Math.abs(boxes[id].height - heights[0]), `${id} height vs #exportRange`).toBeLessThanOrEqual(1);
+    expect(boxes[id].height, `${id} height >= 52`).toBeGreaterThanOrEqual(52);
+  }
+  expect(boxes['#downloadLogs'].y,
+    '#downloadLogs starts below #downloadFile with a gap')
+    .toBeGreaterThanOrEqual(boxes['#downloadFile'].y + boxes['#downloadFile'].height + 4);
+});
