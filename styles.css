@@ -69,12 +69,13 @@ input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--ink); }
 .tag { border-radius: 4px; padding: 0 5px; background: var(--tag-bg); }
 .badge { font-weight: 700; }
 #backupPanel { margin-bottom: 12px; }
-#backupPanel > summary, #restorePanel > summary { display: list-item; }
+#backupPanel > summary, #advancedPanel > summary { display: list-item; }
 #downloadFile { scroll-margin-block: 12px 80px; }
-.backup-primary { width: 100%; min-height: 52px; color: #fff; background: var(--accent); border-color: var(--accent); }
+.backup-action { width: 100%; min-height: 52px; }
+.backup-primary { color: #fff; background: var(--accent); border-color: var(--accent); }
 .backup-hint { margin: 4px 0 4px; font-size: .875rem; }
-#backupJson, #importJson { min-height: 8rem; font: .875rem/1.5 ui-monospace,monospace; }
-#backupSaved, #importBackup { margin-top: 8px; }
+#importJson { min-height: 8rem; font: .875rem/1.5 ui-monospace,monospace; }
+#importBackup { margin-top: 8px; }
 #storageError { border: 2px solid var(--line); padding: 12px; }
 #storageError, #dialogText, #importStatus { white-space: pre-line; }
 #message:empty, #backupStatus:empty, #importStatus:empty { margin: 0; }

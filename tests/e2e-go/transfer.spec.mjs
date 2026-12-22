@@ -37,7 +37,7 @@ async function openSettings(page) {
 
 async function openRestore(page) {
   await openSettings(page);
-  await openDetails(page, '#restorePanel', 'Przywróć z kopii');
+  await openDetails(page, '#advancedPanel', 'Przywracanie i usuwanie danych');
 }
 
 async function openHistoryDetails(page) {
@@ -171,6 +171,7 @@ test('wyczyść wszystko w dwóch krokach dialogu', async ({page}) => {
   await openApp(page);
   await createEntry(page, 'Do wyczyszczenia');
   await openSettings(page);
+  await openDetails(page, '#advancedPanel', 'Przywracanie i usuwanie danych');
 
   await page.locator('#clear').click();
   await waitDialog(page, true);

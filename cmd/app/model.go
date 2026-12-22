@@ -32,11 +32,8 @@ type Model struct {
 	storageError     string
 	showStorageError bool
 
-	backupText         string
-	backupSavedVisible bool
-	backupStatus       string
-	persistenceText    string
-	pendingExport      *pendingExport
+	backupStatus    string
+	persistenceText string
 
 	importText   string
 	importStatus string
@@ -56,18 +53,17 @@ type Model struct {
 	sessionChoices      map[string]string
 	sessionSummary      string
 
-	backupPanelOpen  bool
-	restorePanelOpen bool
-	manualOpen       bool
-	exportRange      string
-	editorNote       string
-	noteEntryID      string
-	dayOpen          map[float64]bool
-	searchQuery      string
-	lastTickDay      string
-	tickKicked       bool
-	swTickCount      int
-	readSeq          int64
+	backupPanelOpen bool
+	advancedOpen    bool
+	exportRange     string
+	editorNote      string
+	noteEntryID     string
+	dayOpen         map[float64]bool
+	searchQuery     string
+	lastTickDay     string
+	tickKicked      bool
+	swTickCount     int
+	readSeq         int64
 
 	// --- analysis (js/analysis-ui.js) ---
 	analysisOpen        bool
@@ -113,17 +109,11 @@ type Model struct {
 
 	// stateEpoch increments whenever the state object is swapped
 	// (load, import, clear, storage-change reload). It plays the role
-	// of JS object identity (`state !== sourceState`) for the manual
-	// backup confirmation guard.
+	// of JS object identity (`state !== sourceState`) and guards the
+	// export marker advance against state changed since the download.
 	stateEpoch int64
 
 	ctxs map[string]app.Context
-}
-
-type pendingExport struct {
-	at             float64
-	effectiveRange string
-	epoch          int64
 }
 
 type segEdit struct {

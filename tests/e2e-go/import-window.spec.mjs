@@ -33,7 +33,7 @@ async function openSettings(page) {
 
 async function openRestore(page) {
   await openSettings(page);
-  await openDetails(page, '#restorePanel', 'Przywróć z kopii');
+  await openDetails(page, '#advancedPanel', 'Przywracanie i usuwanie danych');
 }
 
 async function previewFile(page, file) {

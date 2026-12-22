@@ -26,7 +26,7 @@ async function seedDesktop(page) {
   await page.goto('/');
   await expect(page.locator('#atlas')).toBeVisible();
   await openPanel(page, '#backupPanel', 'Ustawienia i dane');
-  await openPanel(page, '#restorePanel', 'Przywróć z kopii');
+  await openPanel(page, '#advancedPanel', 'Przywracanie i usuwanie danych');
   await page.locator('#importFile').setInputFiles({
     name: 'desktop.json', mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(packet), 'utf8'),

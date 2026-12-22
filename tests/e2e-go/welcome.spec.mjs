@@ -1,3 +1,4 @@
+import {readFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {expect, test} from '@playwright/test';
 
@@ -29,6 +30,10 @@ async function persistImport(page) {
 
 async function openHistoryDetails(page) {
   await page.locator('#entries details').evaluateAll(els => els.forEach(el => { el.open = true; }));
+}
+
+async function waitDialog(page, expectedOpen) {
+  await expect.poll(() => page.locator('#dialog').evaluate(el => el.open)).toBe(expectedOpen);
 }
 
 test('świeży kontekst: ekran powitalny z obiema opcjami, start usuwa go i uruchamia licznik', async ({page}) => {
@@ -92,4 +97,39 @@ test('świeży kontekst: błędny plik z ekranu powitalnego pokazuje komunikat i
   await page.locator('#importFile').setInputFiles(backupPath);
   await expect(page.locator('#review')).toBeVisible();
   await expect(page.locator('#importStatus')).toHaveCount(0);
+});
+
+test('uszkodzony zapis: wariant powitalny pobiera surowe dane, a czyszczenie wraca do zwykłego ekranu', async ({page}) => {
+  const raw = 'to nie jest JSON';
+  await page.addInitScript(value => {
+    localStorage.setItem('dziennik-interwalow-v1', value);
+  }, raw);
+  await page.goto('/');
+
+  await expect(page.locator('#welcome')).toBeVisible();
+  await expect(page.locator('#welcomeTitle')).toHaveText('Nie można odczytać zapisanych danych');
+  await expect(page.locator('#welcomeStart')).toHaveCount(0);
+  await expect(page.locator('#welcomeImport')).toHaveCount(0);
+  await expect(page.locator('#importFile')).toHaveCount(0);
+  await expect(page.locator('#downloadRaw')).toBeVisible();
+  await expect(page.locator('#downloadRaw')).toContainText('Pobierz zapisane dane');
+  await expect(page.locator('#storageError')).toBeHidden();
+
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.locator('#downloadRaw').click(),
+  ]);
+  expect(download.suggestedFilename()).toMatch(/^nieczytelne-dane-.*\.txt$/);
+  const content = (await readFile(await download.path())).toString('utf8');
+  expect(content).toBe(raw);
+
+  await page.locator('#clear').click();
+  await waitDialog(page, true);
+  await page.locator('#confirmDialog').click();
+  await waitDialog(page, true);
+  await page.locator('#confirmDialog').click();
+  await waitDialog(page, false);
+
+  await expect(page.locator('#welcomeStart')).toBeVisible();
+  await expect(page.locator('#downloadRaw')).toHaveCount(0);
 });

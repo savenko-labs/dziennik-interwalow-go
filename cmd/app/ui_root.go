@@ -92,8 +92,11 @@ func (c *StorageErrorC) OnMount(ctx app.Context) { c.mount(ctx, "storageError") 
 
 func (c *StorageErrorC) Render() app.UI {
 	m := c.M
+	// In the broken-welcome variant the welcome card carries the
+	// message, so suppress the duplicate here. The main branch never
+	// renders in that variant, and broken-with-future still shows it.
 	return app.Div().ID("storageError").Class("card").Role("alert").
-		Hidden(!m.showStorageError).Text(m.storageError)
+		Hidden(!m.showStorageError || m.brokenWelcome()).Text(m.storageError)
 }
 
 // --- app update banner --------------------------------------------------------------

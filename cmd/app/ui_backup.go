@@ -45,41 +45,38 @@ func (c *BackupPanelC) Render() app.UI {
 					app.Option().Value("day").Selected(m.exportRange == "day").Text(m.dayOptionLabel()),
 				),
 			app.P().ID("exportRangeHint").Class("muted", "backup-hint").Text(m.rangeHintText()),
-			app.Button().ID("downloadFile").Class("backup-primary").Disabled(broken && !future).Text("Pobierz JSON").
+			app.Button().ID("downloadFile").Class("backup-action", "backup-primary").Disabled(broken && !future).Text("Pobierz JSON").
 				OnClick(func(ctx app.Context, e app.Event) { m.exportJSON() }),
-			app.Button().ID("downloadLogs").Disabled(broken && !future).Text("Eksport logów technicznych").
+			app.Button().ID("downloadLogs").Class("backup-action").Disabled(broken && !future).Text("Eksport logów technicznych").
 				OnClick(func(ctx app.Context, e app.Event) { m.exportTechnicalLogs() }),
 			app.P().ID("backupStatus").Role("status").Aria("live", "polite").Text(m.backupStatus),
-			app.Details().ID("manualBackup").Open(m.manualOpen).OnToggle(toggleSync(&m.manualOpen)).Body(
-				app.Summary().Text("Gdy pobranie pliku nie zadziałało — skopiuj kopię ręcznie"),
-				app.Label().Class("field-label").For("backupJson").Text("Kopia do ręcznego skopiowania"),
-				app.Textarea().ID("backupJson").ReadOnly(true).Spellcheck(false).Wrap("off").Text(m.backupText),
-				app.Button().ID("backupSaved").Hidden(!m.backupSavedVisible).Text("Potwierdzam zapisanie kopii").
-					OnClick(func(ctx app.Context, e app.Event) { m.backupSavedClick() }),
-			),
 			app.P().ID("lastBackupStatus").Class("muted").Text(m.lastBackupTextAt()),
-			app.Details().ID("restorePanel").Hidden(broken).Open(m.restorePanelOpen).
-				OnToggle(toggleSync(&m.restorePanelOpen)).Body(
-				app.Summary().Text("Przywróć z kopii"),
-				app.Label().Class("field-label").For("importFile").Text("Wybierz plik JSON lub TXT albo przeciągnij go do okna"),
-				app.Input().Type("file").ID("importFile").Accept(".json,application/json,.txt,text/plain").
-					OnChange(func(ctx app.Context, e app.Event) { m.importFileChanged() }),
-				app.Label().Class("field-label").For("importJson").Text("Wklej kopię JSON"),
-				app.Textarea().ID("importJson").Spellcheck(false).Disabled(broken).Text(m.importText).
-					OnInput(func(ctx app.Context, e app.Event) {
-						m.importText = ctx.JSSrc().Get("value").String()
-					}),
-				app.Button().ID("importBackup").Disabled(broken).Text("Sprawdź kopię").
-					OnClick(func(ctx app.Context, e app.Event) { m.importPasteClick() }),
-				app.P().ID("importStatus").Role("status").Aria("live", "polite").Text(m.importStatus),
+			app.Details().ID("advancedPanel").Open(m.advancedOpen).
+				OnToggle(toggleSync(&m.advancedOpen)).Body(
+				app.Summary().Text("Przywracanie i usuwanie danych"),
+				app.Div().Hidden(broken).Body(
+					app.P().Class("field-label").Text("Przywróć z kopii"),
+					app.Label().Class("field-label").For("importFile").Text("Wybierz plik JSON lub TXT albo przeciągnij go do okna"),
+					app.Input().Type("file").ID("importFile").Accept(".json,application/json,.txt,text/plain").
+						OnChange(func(ctx app.Context, e app.Event) { m.importFileChanged() }),
+					app.Label().Class("field-label").For("importJson").Text("Wklej kopię JSON"),
+					app.Textarea().ID("importJson").Spellcheck(false).Disabled(broken).Text(m.importText).
+						OnInput(func(ctx app.Context, e app.Event) {
+							m.importText = ctx.JSSrc().Get("value").String()
+						}),
+					app.Button().ID("importBackup").Disabled(broken).Text("Sprawdź kopię").
+						OnClick(func(ctx app.Context, e app.Event) { m.importPasteClick() }),
+					app.P().ID("importStatus").Role("status").Aria("live", "polite").Text(m.importStatus),
+				),
+				app.P().Class("field-label").Text("Usuń dane z tego urządzenia"),
+				app.Button().ID("clear").Disabled(future).Text("Wyczyść wszystko").
+					OnClick(func(ctx app.Context, e app.Event) { m.clearClick() }),
 			),
 			app.P().ID("persistenceStatus").Class("muted").Role("status").Text(m.persistenceText),
 			app.P().Class("muted").Body(
 				app.Text("Wersja aplikacji "),
 				app.Span().ID("appRelease").Text(releaseVersion()),
 			),
-			app.Button().ID("clear").Disabled(future).Text("Wyczyść wszystko").
-				OnClick(func(ctx app.Context, e app.Event) { m.clearClick() }),
 		)
 }
 

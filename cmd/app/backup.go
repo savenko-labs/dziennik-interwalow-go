@@ -9,9 +9,8 @@ import (
 	"dziennik-interwalow-go/internal/journal"
 )
 
-// Backup flows: export with emergency manual copy, import preview/persist,
-// and the desktop session view. All Polish strings mirror the JS originals
-// exactly.
+// Backup flows: export, import preview/persist, and the desktop session
+// view. All Polish strings mirror the JS originals exactly.
 
 func marshalPretty(v any) string {
 	var buf bytes.Buffer
@@ -88,14 +87,8 @@ func maxf(a, b float64) float64 {
 	return b
 }
 
-func (m *Model) clearEmergency() {
-	m.pendingExport = nil
-	m.backupText = ""
-	m.backupSavedVisible = false
-	m.manualOpen = false
-}
-
-// futureBackupText mirrors backupText() for the blocked-storage branches.
+// futureBackupText builds the rescue export text for the
+// blocked-storage branches.
 func (m *Model) futureBackupText() (string, string) {
 	future := m.store.Future
 	if future.Legacy {
@@ -217,7 +210,6 @@ func (m *Model) exportJSON() {
 		} else {
 			t, ok := journal.EncodePartialBackup(j, effectiveRange, at, events, m.deps)
 			if !ok {
-				m.clearEmergency()
 				m.backupStatus = "Brak wpisów w wybranym zakresie. Nic nie pobrano."
 				m.dispatch("backup")
 				return
@@ -234,11 +226,8 @@ func (m *Model) exportJSON() {
 	fileName := label + "-" + isoStamp(at) + ".json"
 	m.backupStatus = ""
 	downloadText(fileName, text)
-	m.backupText = text
 
 	if m.futureData() {
-		m.pendingExport = nil
-		m.backupSavedVisible = false
 		parts := []string{}
 		if warning != "" {
 			parts = append(parts, "Kopia niepełna.", warning)
@@ -246,15 +235,10 @@ func (m *Model) exportJSON() {
 		parts = append(parts, "Pobrano "+fileName+".")
 		m.backupStatus = strings.Join(parts, " ")
 		m.dispatch("backup")
-		m.deferAfterRender("backup", func() { setInputValueByID("backupJson", text) })
 		return
 	}
 
-	// From here on JS registers the pending emergency copy and persists
-	// the range marker under the write lock.
-	m.pendingExport = &pendingExport{at: at, effectiveRange: effectiveRange, epoch: epoch}
-	m.backupSavedVisible = true
-	m.deferAfterRender("backup", func() { setInputValueByID("backupJson", text) })
+	// Persist the range marker under the write lock.
 	m.tryAdvanceExportMarker(effectiveRange, at, epoch, func(outcome markerOutcome) {
 		if outcome == markerSaved {
 			m.backupStatus = "Pobrano " + fileName + "."
@@ -269,30 +253,6 @@ func (m *Model) exportJSON() {
 		}
 	})
 	m.dispatch("backup")
-}
-
-// backupSavedClick mirrors the backupSaved handler in js/transfer-ui.js.
-func (m *Model) backupSavedClick() {
-	p := m.pendingExport
-	if p == nil {
-		return
-	}
-	m.tryAdvanceExportMarker(p.effectiveRange, p.at, p.epoch, func(outcome markerOutcome) {
-		switch outcome {
-		case markerSaved:
-			m.clearEmergency()
-			m.backupStatus = "Zapisanie kopii potwierdzone."
-			m.dispatchAll()
-		case markerStale:
-			m.backupStatus = "Dane zmieniły się od pobrania kopii. Pobierz kopię ponownie, a potem potwierdź jej zapisanie."
-			m.dispatch("backup")
-			m.dispatch("reminder")
-		default:
-			m.backupStatus = "Nie udało się zapisać daty kopii."
-			m.dispatch("backup")
-			m.dispatch("reminder")
-		}
-	})
 }
 
 // --- export option texts (js/transfer-ui.js + js/presentation.js) ---------------
@@ -330,7 +290,6 @@ func (m *Model) dayOptionLabel() string {
 
 func (m *Model) exportRangeChanged(value string) {
 	m.exportRange = value
-	m.clearEmergency()
 	m.dispatch("backup")
 }
 
@@ -362,6 +321,17 @@ func (m *Model) exportTechnicalLogs() {
 	m.dispatch("backup")
 }
 
+// downloadRawRecord downloads the unreadable main record exactly as
+// stored, for the broken-data welcome variant. It records no backup
+// marker and does not touch the stored state.
+func (m *Model) downloadRawRecord() {
+	if m.store == nil || m.store.LoadedRaw == nil || *m.store.LoadedRaw == "" {
+		m.say("Brak zapisanych danych do pobrania.")
+		return
+	}
+	downloadText("nieczytelne-dane-"+isoStamp(m.now())+".txt", *m.store.LoadedRaw)
+}
+
 // --- import preview / persist -----------------------------------------------------
 
 func (m *Model) closeReview() {
@@ -371,7 +341,6 @@ func (m *Model) closeReview() {
 	m.reviewChoices = map[string]string{}
 	m.reviewOpen = false
 	m.reviewSummary = ""
-	m.clearEmergency()
 }
 
 func (m *Model) beginPreview() (int64, bool) {
@@ -381,7 +350,7 @@ func (m *Model) beginPreview() (int64, bool) {
 	m.closeReview()
 	seq := m.readSeq
 	m.backupPanelOpen = true
-	m.restorePanelOpen = true
+	m.advancedOpen = true
 	m.dispatch("backup")
 	return seq, true
 }
