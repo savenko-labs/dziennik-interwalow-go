@@ -53,6 +53,13 @@ test('atlas desktopa pokazuje licznik, oś dnia ma pokrycie, klaster da się dod
   await page.locator('#openAnalysis').click();
   await waitDialogOpen(page, '#analysis', true);
   await expect(page.locator('#analysis')).toBeVisible();
+  await expect(page.locator('#atlasTab-day')).toBeVisible();
+  await expect(page.locator('#atlasTab-trends')).toBeVisible();
+  await expect(page.locator('.atlas-tabs button')).toHaveCount(4);
+  await page.locator('#atlasTab-activities').click();
+  await expect(page.locator('#activitySearch')).toBeVisible();
+  await expect(page.locator('#activityPeriod-all')).toHaveCount(0);
+  await page.locator('#atlasTab-day').click();
 
   await page.locator('#axisDate').evaluate((el, value) => {
     el.value = value;

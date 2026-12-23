@@ -108,10 +108,66 @@ func (m *Model) atlasDayTab() app.UI {
 	if len(prof.Entries) == 0 {
 		body = append(body, app.P().Class("muted").Text("Brak zapisów tego dnia."))
 	}
+	if m.desktop {
+		for _, e := range prof.Entries {
+			body = append(body, m.dayEntryRow(st, prof, e))
+		}
+		return app.Section().ID("atlasDayTab").Body(body...)
+	}
+	timelineEnd := prof.End
+	today := m.todayKey()
+	if day == today {
+		timelineEnd = minDayTime(m.now(), prof.End)
+	} else if day > today {
+		timelineEnd = prof.Start
+	}
+	cursor := prof.Start
 	for _, e := range prof.Entries {
+		entryStart := maxDayTime(e.Start, prof.Start)
+		entryEnd := minDayTime(e.End, prof.End)
+		if entryStart > cursor {
+			body = append(body, m.timelineGap(cursor, entryStart))
+		}
 		body = append(body, m.dayEntryRow(st, prof, e))
+		if entryEnd > cursor {
+			cursor = entryEnd
+		}
+	}
+	if st.Current != nil && journal.DayKey(st.Current.Start, st.TimeZone) == day {
+		start := maxDayTime(st.Current.Start, prof.Start)
+		end := minDayTime(m.now(), prof.End)
+		if end > start {
+			if start > cursor {
+				body = append(body, m.timelineGap(cursor, start))
+			}
+			runningNote := " · nieujęty w zapisanych sumach"
+			for _, entry := range prof.Entries {
+				if entry.Start < end && start < entry.End {
+					runningNote += " · nakłada się na zapisany wpis"
+					break
+				}
+			}
+			body = append(body, app.Div().Class("day-entry day-entry-running").Body(
+				app.Span().Class("entry-head").Text(journal.FormatTime(start, m.zoneLoc())[:5]+"–"+journal.FormatTime(end, m.zoneLoc())[:5]),
+				app.Span().Text(" Trwa pomiar"),
+				app.Span().Class("entry-meta").Text(" "+durationText(end-start)+runningNote),
+			))
+			if end > cursor {
+				cursor = end
+			}
+		}
+	}
+	if cursor < timelineEnd {
+		body = append(body, m.timelineGap(cursor, timelineEnd))
 	}
 	return app.Section().ID("atlasDayTab").Body(body...)
+}
+
+func (m *Model) timelineGap(from, to float64) app.UI {
+	return app.P().Class("muted timeline-gap").Text(
+		"Bez zapisu · " + journal.FormatTime(from, m.zoneLoc())[:5] + "–" +
+			journal.FormatTime(to, m.zoneLoc())[:5] + " · " + durationText(to-from),
+	)
 }
 
 func (m *Model) weekStripDay(st journal.State, day string, selected bool) app.UI {
@@ -329,6 +385,9 @@ func (m *Model) dayEntryRow(st journal.State, prof journal.DayProfile, e journal
 	if e.AI != nil && e.AI.Mixed {
 		badges = append(badges, app.Span().Class("badge-mixed").Text("mieszane"))
 	}
+	if !m.desktop && overlapsOtherEntry(prof.Entries, e) {
+		badges = append(badges, app.Span().Class("badge-mixed").Text("nakłada się na inny wpis"))
+	}
 	if w := journal.AIWorth(e); w != "" {
 		badges = append(badges, app.Span().Class("badge-worth").Attr("style", "--segment:"+worthColors[w]).Text(worthLabel(w)))
 	}
@@ -354,6 +413,29 @@ func (m *Model) dayEntryRow(st journal.State, prof journal.DayProfile, e journal
 		detail = m.dayEntryDetail(st, e, hi-lo)
 	}
 	return app.Div().Body(main, detail)
+}
+
+func overlapsOtherEntry(entries []journal.Entry, entry journal.Entry) bool {
+	for _, other := range entries {
+		if other.ID != entry.ID && other.Start < entry.End && entry.Start < other.End {
+			return true
+		}
+	}
+	return false
+}
+
+func maxDayTime(a, b float64) float64 {
+	if a > b {
+		return a
+	}
+	return b
+}
+
+func minDayTime(a, b float64) float64 {
+	if a < b {
+		return a
+	}
+	return b
 }
 
 func pointsDots(v *int) string {

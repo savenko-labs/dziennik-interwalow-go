@@ -76,8 +76,12 @@ func (c *AnalysisC) Render() app.UI {
 		pageOptions = append(pageOptions, app.Option().Value(o.Value).Selected(m.aiPage == o.Value).Text(o.Label))
 	}
 
-	return app.Dialog().ID("analysis").Aria("labelledby", "analysisTitle").
-		On("close", func(ctx app.Context, e app.Event) { m.analysisClosed() }).
+	dialog := app.Dialog().ID("analysis").Aria("labelledby", "analysisTitle").
+		On("close", func(ctx app.Context, e app.Event) { m.analysisClosed() })
+	if !m.desktop {
+		dialog = dialog.On("cancel", func(ctx app.Context, e app.Event) { m.analysisCancel(e) })
+	}
+	return dialog.
 		Body(
 			app.Header().Body(
 				app.H2().ID("analysisTitle").Text("Atlas dnia"),

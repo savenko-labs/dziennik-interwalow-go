@@ -248,6 +248,66 @@ func closeDialogByID(id string) {
 	}
 }
 
+var analysisHistoryOwner *Model
+var analysisPopstate js.Func
+
+func pushAnalysisHistory(m *Model, tab string, replace bool) {
+	history := jsWindow().Get("history")
+	if replace {
+		state := js.ValueOf(map[string]any{
+			"__dziennikAnalysis": true,
+			"tab":                tab,
+			"depth":              m.analysisHistoryDepth,
+		})
+		history.Call("replaceState", state, "")
+		return
+	}
+	m.analysisHistoryDepth++
+	state := js.ValueOf(map[string]any{
+		"__dziennikAnalysis": true,
+		"tab":                tab,
+		"depth":              m.analysisHistoryDepth,
+	})
+	history.Call("pushState", state, "")
+	if analysisPopstate.IsUndefined() {
+		analysisPopstate = keepFunc(js.FuncOf(func(this js.Value, args []js.Value) any {
+			if analysisHistoryOwner != nil {
+				analysisHistoryOwner.analysisHistoryChanged()
+			}
+			return nil
+		}))
+		jsWindow().Call("addEventListener", "popstate", analysisPopstate)
+	}
+	analysisHistoryOwner = m
+}
+
+func stepBackAnalysisHistory(depth int) {
+	if depth > 0 {
+		jsWindow().Get("history").Call("go", -depth)
+	}
+}
+
+func analysisHistoryTab() (string, int, bool) {
+	state := jsWindow().Get("history").Get("state")
+	if isAbsent(state) || state.Type() != js.TypeObject || !state.Get("__dziennikAnalysis").Truthy() {
+		return "", 0, false
+	}
+	value := state.Get("depth")
+	if value.Type() != js.TypeNumber {
+		return "", 0, false
+	}
+	number := value.Float()
+	if number < 1 || number > 2 || number != float64(int(number)) {
+		return "", 0, false
+	}
+	depth := int(number)
+	tab := ""
+	if value := state.Get("tab"); value.Type() == js.TypeString {
+		tab = value.String()
+	}
+	return tab, depth, true
+}
+
 // deferCall schedules fn after the current task (setTimeout 0), mirroring
 // the synchronous DOM writes the JS code performs right after a render.
 var (

@@ -13,7 +13,10 @@ import (
 
 func (m *Model) ensureTabDefaults() {
 	if m.analysisTab == "" {
-		m.analysisTab = "day"
+		m.analysisTab = "overview"
+		if m.desktop {
+			m.analysisTab = "day"
+		}
 	}
 	if m.hourMetric == "" {
 		m.hourMetric = "intensity"
@@ -28,16 +31,28 @@ func (m *Model) ensureTabDefaults() {
 
 func (m *Model) switchTab(tab string) {
 	m.analysisTab = tab
+	if !m.desktop && m.analysisOpen && m.analysisHistoryDepth > 0 {
+		pushAnalysisHistory(m, tab, true)
+	}
 	m.dispatch("analysis")
 }
 
 func (m *Model) atlasTabsNav() app.UI {
 	m.ensureTabDefaults()
-	tabs := []struct{ id, label string }{
-		{"day", "Dzień"},
-		{"activities", "Aktywności"},
-		{"trends", "Trendy"},
-		{"progress", "Postęp"},
+	tabs := []struct{ id, label string }{}
+	if m.desktop {
+		tabs = []struct{ id, label string }{
+			{"day", "Dzień"},
+			{"activities", "Aktywności"},
+			{"trends", "Trendy"},
+			{"progress", "Postęp"},
+		}
+	} else {
+		tabs = []struct{ id, label string }{
+			{"overview", "Przegląd"},
+			{"activities", "Aktywności"},
+			{"progress", "Postęp"},
+		}
 	}
 	buttons := []app.UI{}
 	for _, t := range tabs {
@@ -57,16 +72,38 @@ func (m *Model) atlasTabsNav() app.UI {
 
 func (m *Model) atlasTabBody() app.UI {
 	m.ensureTabDefaults()
+	if m.desktop {
+		switch m.analysisTab {
+		case "activities":
+			return m.atlasActivitiesTab()
+		case "trends":
+			return m.atlasTrendsTab()
+		case "progress":
+			return m.atlasProgressTab()
+		default:
+			return m.atlasDayTab()
+		}
+	}
 	switch m.analysisTab {
+	case "overview":
+		return m.atlasOverviewTab()
+	case "day-detail":
+		return app.Section().ID("atlasDayDetail").Body(
+			app.Button().ID("dayDetailBack").Text("← Wróć do poprzedniego widoku").
+				OnClick(func(ctx app.Context, e app.Event) { m.backFromDayDetail() }),
+			m.atlasDayTab(),
+		)
 	case "activities":
 		return m.atlasActivitiesTab()
-	case "trends":
-		return m.atlasTrendsTab()
 	case "progress":
 		return m.atlasProgressTab()
 	default:
-		return m.atlasDayTab()
+		return m.atlasOverviewTab()
 	}
+}
+
+func (m *Model) atlasOverviewTab() app.UI {
+	return m.atlasOverview()
 }
 
 func (m *Model) todayKey() string {
@@ -81,7 +118,7 @@ func (m *Model) todayKey() string {
 	return day
 }
 
-// jumpToDayEntry cross-links analytics views to the Dzień tab: selects the
+// jumpToDayEntry cross-links analytics views to day detail: selects the
 // day, expands the entry and scrolls it into view after render.
 func (m *Model) jumpToDayEntry(day, entryID string) {
 	if day == "" {
@@ -89,7 +126,14 @@ func (m *Model) jumpToDayEntry(day, entryID string) {
 	}
 	m.axisDate = day
 	m.expandedEntryID = entryID
-	m.analysisTab = "day"
+	previousTab := m.analysisTab
+	m.analysisTab = "day-detail"
+	if m.desktop {
+		m.analysisTab = "day"
+	}
+	if !m.desktop && m.analysisOpen {
+		pushAnalysisHistory(m, "day-detail", previousTab == "day-detail")
+	}
 	m.hourSelSet = false
 	m.redrawAnalysisCleared()
 	m.dispatch("analysis")

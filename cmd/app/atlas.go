@@ -125,22 +125,80 @@ func (m *Model) openAnalysis() {
 	}
 	m.axisDate = day
 	m.ensureTabDefaults()
+	m.analysisTab = "overview"
+	if m.desktop {
+		m.analysisTab = "day"
+	}
 	if m.expandedEntryID == "" {
 		m.hourSelSet = false
 	}
 	m.redrawAnalysisCleared()
 	m.analysisOpen = true
+	if !m.desktop {
+		m.analysisHistoryDepth = 0
+		pushAnalysisHistory(m, m.analysisTab, false)
+	}
 	m.dispatch("analysis")
 	m.dispatch("clusters")
 	m.deferAfterRender("analysis", func() { showModalByID("analysis") })
 }
 
-// closeAnalysisDialog closes the dialog; cleanup happens in the close
-// event handler (analysisClosed), mirroring js/analysis-ui.js.
-func (m *Model) closeAnalysisDialog() { closeDialogByID("analysis") }
+// closeAnalysisDialog returns through the history entries owned by the
+// analytics screen so browser Back and the explicit close stay synchronized.
+func (m *Model) closeAnalysisDialog() {
+	if !m.desktop && m.analysisHistoryDepth > 0 {
+		stepBackAnalysisHistory(m.analysisHistoryDepth)
+		return
+	}
+	closeDialogByID("analysis")
+}
+
+func (m *Model) analysisHistoryChanged() {
+	tab, depth, inside := analysisHistoryTab()
+	if !inside {
+		m.analysisHistoryDepth = 0
+		if dialogIsOpen("analysis") {
+			closeDialogByID("analysis")
+		} else {
+			m.analysisClosed()
+		}
+		return
+	}
+	m.analysisHistoryDepth = depth
+	if tab == "" {
+		tab = "overview"
+	}
+	m.analysisTab = tab
+	m.analysisOpen = true
+	m.dispatch("analysis")
+	m.deferAfterRender("analysis", func() { showModalByID("analysis") })
+}
+
+func (m *Model) backFromDayDetail() {
+	if !m.desktop && m.analysisHistoryDepth > 1 {
+		stepBackAnalysisHistory(1)
+		return
+	}
+	m.analysisTab = "overview"
+	m.dispatch("analysis")
+}
+
+func (m *Model) analysisCancel(e app.Event) {
+	e.PreventDefault()
+	if !m.desktop && m.analysisHistoryDepth > 0 {
+		if m.analysisTab == "day-detail" && m.analysisHistoryDepth > 1 {
+			stepBackAnalysisHistory(1)
+		} else {
+			m.closeAnalysisDialog()
+		}
+		return
+	}
+	m.closeAnalysisDialog()
+}
 
 func (m *Model) analysisClosed() {
 	m.analysisOpen = false
+	m.analysisHistoryDepth = 0
 	m.clearAIPreview()
 	m.aiText = ""
 	setInputValueByID("aiText", "")

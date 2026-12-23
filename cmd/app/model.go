@@ -66,37 +66,40 @@ type Model struct {
 	readSeq         int64
 
 	// --- analysis (js/analysis-ui.js) ---
-	analysisOpen        bool
-	analysisStatus      string
-	axisDate            string
-	axis                *journal.AxisRange
-	axisSummary         string
-	clusterSearch       string
-	newClusterName      string
-	newClusterColor     string
-	detailKind          string // "", "part", "cluster"
-	detailRefs          []journal.AxisRef
-	detailIDs           []string
-	detailClusterID     string
-	clusterFormRevision string
-	clusterFormName     string
-	clusterFormColor    string
-	clusterFormAliases  string
-	clusterFormStatus   string
-	clusterFormPinned   bool
-	clusterFormParent   string
-	assignEntryID       string
-	assignChecks        map[string]bool
-	assignSegments      []segEdit
-	assignRevision      string
+	analysisOpen         bool
+	analysisHistoryDepth int
+	analysisStatus       string
+	axisDate             string
+	axis                 *journal.AxisRange
+	axisSummary          string
+	clusterSearch        string
+	newClusterName       string
+	newClusterColor      string
+	detailKind           string // "", "part", "cluster"
+	detailRefs           []journal.AxisRef
+	detailIDs            []string
+	detailClusterID      string
+	clusterFormRevision  string
+	clusterFormName      string
+	clusterFormColor     string
+	clusterFormAliases   string
+	clusterFormStatus    string
+	clusterFormPinned    bool
+	clusterFormParent    string
+	assignEntryID        string
+	assignChecks         map[string]bool
+	assignSegments       []segEdit
+	assignRevision       string
 
 	// --- analytics hub tabs ---
-	analysisTab     string // day | activities | trends | progress
+	analysisTab     string // overview | day-detail | activities | progress
 	hourMetric      string // intensity | novelty | progress
 	selectedHour    int
 	hourSelSet      bool
 	expandedEntryID string // day tab expanded entry (cross-link target)
 	activityQuery   string
+	activityPeriod  string // week | month | all
+	activityOffset  int
 	expandedActivID string
 	trendMode       string // week | month
 	trendOffset     int

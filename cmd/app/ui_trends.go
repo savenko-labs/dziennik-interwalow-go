@@ -9,7 +9,53 @@ import (
 	app "github.com/maxence-charriere/go-app/v11/pkg/app"
 )
 
-// --- Trendy tab ---------------------------------------------------------------------
+// --- Overview and category trends --------------------------------------------------
+
+func (m *Model) atlasOverview() app.UI {
+	m.ensureTabDefaults()
+	st := m.state()
+	startDay, endDay, fromMs, toMs := m.periodBounds(m.trendMode, m.trendOffset)
+	label := startDay + " – " + endDay
+	if m.trendMode == "month" {
+		label = monthLabel(startDay)
+	}
+	nav := []app.UI{}
+	for _, mode := range []string{"week", "month"} {
+		md := mode
+		text := "Tydzień"
+		if md == "month" {
+			text = "Miesiąc"
+		}
+		nav = append(nav, app.Button().ID("trendMode-"+md).
+			Attr("aria-pressed", strconv.FormatBool(m.trendMode == md)).
+			Class(map[bool]string{true: "chip chip-active", false: "chip"}[m.trendMode == md]).
+			Text(text).OnClick(func(ctx app.Context, e app.Event) { m.trendMode = md; m.trendOffset = 0; m.dispatch("analysis") }))
+	}
+	nav = append(nav,
+		app.Button().ID("trendPrev").Attr("aria-label", "Poprzedni okres").Text("←").
+			OnClick(func(ctx app.Context, e app.Event) { m.trendOffset--; m.dispatch("analysis") }),
+		app.Span().Text(label),
+		app.Button().ID("trendNext").Attr("aria-label", "Następny okres").Text("→").
+			OnClick(func(ctx app.Context, e app.Event) { m.trendOffset++; m.dispatch("analysis") }),
+	)
+	recorded := journal.RecordedMs(st, fromMs, toMs)
+	chart := m.trendWeek(st, startDay, fromMs, toMs)
+	if m.trendMode == "month" {
+		chart = m.trendMonth(st, startDay, endDay)
+	}
+	body := []app.UI{
+		app.Div().Class("period-nav").Body(nav...),
+		app.P().Class("key-number").Text("Zapisano: " + durationText(recorded)),
+		app.P().Class("muted").Text("To suma zamkniętych wpisów; nakładające się wpisy liczą się osobno. Bieżący pomiar nie jest wliczony."),
+		chart,
+		m.trendProportions(st, fromMs, toMs, m.trendMode, m.trendOffset),
+	}
+	body = append(body, m.overviewTopActivities(st, fromMs, toMs)...)
+	if st.Current != nil {
+		body = append(body, app.P().Class("muted").Text("Trwa pomiar — jego czas nie jest jeszcze uwzględniony."))
+	}
+	return app.Section().ID("atlasOverviewTab").Body(body...)
+}
 
 func (m *Model) atlasTrendsTab() app.UI {
 	m.ensureTabDefaults()
@@ -136,6 +182,92 @@ func (m *Model) trendMonth(st journal.State, startDay, endDay string) app.UI {
 }
 
 func (m *Model) trendProportions(st journal.State, fromMs, toMs float64, mode string, offset int) app.UI {
+	if m.desktop {
+		return m.desktopTrendProportions(st, fromMs, toMs, mode, offset)
+	}
+	totals := journal.WorthTotals(st, fromMs, toMs)
+	recorded := journal.RecordedMs(st, fromMs, toMs)
+	segs := []app.UI{}
+	legend := []app.UI{}
+	if recorded <= 0 {
+		legend = append(legend, app.P().Class("muted").Text("brak oceny AI / bez oceny w tym okresie"))
+	}
+	keys := journal.SortedWorthKeys(totals)
+	prevTotals := map[string]float64{}
+	hasPrev := false
+	if m.trendShowPrev {
+		_, _, pFrom, pTo := m.periodBounds(mode, offset-1)
+		prevTotals = journal.WorthTotals(st, pFrom, pTo)
+		hasPrev = true
+	}
+	for _, key := range keys {
+		ms := totals[key]
+		if ms <= 0 || recorded <= 0 {
+			continue
+		}
+		pct := ms * 100 / recorded
+		segs = append(segs, app.Span().Class("prop-seg").
+			Attr("title", worthLabel(key)).
+			Attr("style", fmt.Sprintf("width:%.1f%%;background:%s", pct, worthColorFor(key, key == "mixed"))))
+		row := fmt.Sprintf("%s: %s (%.0f%%)", worthLabel(key), hoursText(ms), pct)
+		if hasPrev {
+			deltaH := (ms - prevTotals[key]) / 3600000
+			sign := "+"
+			if deltaH < 0 {
+				sign = "−"
+				deltaH = -deltaH
+			}
+			row += fmt.Sprintf(" · %s%.1f godz. vs poprzedni", sign, deltaH)
+		}
+		sources := []app.UI{}
+		for _, entry := range st.Entries {
+			lo := maxEntryTime(entry.Start, fromMs)
+			hi := minEntryTime(entry.End, toMs)
+			if hi <= lo {
+				continue
+			}
+			matches := false
+			for _, slice := range journal.EntrySlices(entry, fromMs, toMs) {
+				if journal.SliceBucket(slice) == key && slice.To > slice.From {
+					matches = true
+					break
+				}
+			}
+			if !matches {
+				continue
+			}
+			day, entryID := journal.DayKey(entry.Start, st.TimeZone), entry.ID
+			title := m.entryDisplayTitle(st, entry)
+			if title == "" {
+				title = "Bez notatki"
+			}
+			sources = append(sources, app.Button().Class("history-link").
+				Text(journal.FormatDate(entry.Start, m.zoneLoc())+" · "+title+" · "+durationText(hi-lo)).
+				OnClick(func(ctx app.Context, e app.Event) { m.jumpToDayEntry(day, entryID) }))
+		}
+		legend = append(legend, app.Details().Class("legend-row").Body(
+			app.Summary().Text(row),
+			app.Div().Body(sources...),
+		))
+	}
+	sportMs, socialMs := journal.TagHoursMs(st, fromMs, toMs)
+	out := []app.UI{
+		app.H3().Text("Proporcje"),
+		app.Div().ID("trendProp").Class("prop-bar").Body(segs...),
+		app.Div().Body(legend...),
+		app.Button().ID("trendPrevToggle").Attr("aria-pressed", strconv.FormatBool(m.trendShowPrev)).
+			Text("Pokaż zmianę wobec poprzedniego okresu").
+			OnClick(func(ctx app.Context, e app.Event) { m.trendShowPrev = !m.trendShowPrev; m.dispatch("analysis") }),
+		m.tagSourceDetails(st, fromMs, toMs, "sport", "Sport", sportMs),
+		m.tagSourceDetails(st, fromMs, toMs, "social", "Z ludźmi", socialMs),
+		app.P().Class("muted").Text("Sport i czas z ludźmi nakładają się na kategorie powyżej; ich sum nie dodawaj do kategorii."),
+	}
+	return app.Div().Body(out...)
+}
+
+// desktopTrendProportions retains the shared desktop Atlas rendering from
+// before the phone-only redesign.
+func (m *Model) desktopTrendProportions(st journal.State, fromMs, toMs float64, mode string, offset int) app.UI {
 	totals := journal.WorthTotals(st, fromMs, toMs)
 	recorded := journal.RecordedMs(st, fromMs, toMs)
 	segs := []app.UI{}
@@ -173,17 +305,65 @@ func (m *Model) trendProportions(st journal.State, fromMs, toMs float64, mode st
 		legend = append(legend, app.P().Class("legend-row").Text(row))
 	}
 	sportMs, socialMs := journal.TagHoursMs(st, fromMs, toMs)
-	out := []app.UI{
+	return app.Div().Body(
 		app.H3().Text("Proporcje"),
 		app.Div().ID("trendProp").Class("prop-bar").Body(segs...),
 		app.Div().Body(legend...),
 		app.Button().ID("trendPrevToggle").Attr("aria-pressed", strconv.FormatBool(m.trendShowPrev)).
 			Text("Pokaż zmianę wobec poprzedniego okresu").
 			OnClick(func(ctx app.Context, e app.Event) { m.trendShowPrev = !m.trendShowPrev; m.dispatch("analysis") }),
-		app.P().Text("Sport: " + hoursText(sportMs) + " · Z ludźmi: " + hoursText(socialMs)),
+		app.P().Text("Sport: "+hoursText(sportMs)+" · Z ludźmi: "+hoursText(socialMs)),
 		app.P().Class("muted").Text("Sport i czas z ludźmi nakładają się na kategorie powyżej."),
+	)
+}
+
+func (m *Model) tagSourceDetails(st journal.State, from, to float64, tag, label string, total float64) app.UI {
+	rows := []app.UI{}
+	for _, entry := range st.Entries {
+		if entry.AI == nil || entry.End <= from || entry.Start >= to {
+			continue
+		}
+		hasTag := false
+		for _, candidate := range entry.AI.Tags {
+			if candidate == tag {
+				hasTag = true
+				break
+			}
+		}
+		if !hasTag {
+			continue
+		}
+		lo, hi := maxEntryTime(entry.Start, from), minEntryTime(entry.End, to)
+		if hi <= lo {
+			continue
+		}
+		day, entryID := journal.DayKey(entry.Start, st.TimeZone), entry.ID
+		title := m.entryDisplayTitle(st, entry)
+		if title == "" {
+			title = "Bez notatki"
+		}
+		rows = append(rows, app.Button().Class("history-link").
+			Text(journal.FormatDate(entry.Start, m.zoneLoc())+" · "+title+" · "+durationText(hi-lo)).
+			OnClick(func(ctx app.Context, e app.Event) { m.jumpToDayEntry(day, entryID) }))
 	}
-	return app.Div().Body(out...)
+	return app.Details().Class("legend-row").Body(
+		app.Summary().Text(label+": "+hoursText(total)),
+		app.Div().Body(rows...),
+	)
+}
+
+func maxEntryTime(a, b float64) float64 {
+	if a > b {
+		return a
+	}
+	return b
+}
+
+func minEntryTime(a, b float64) float64 {
+	if a < b {
+		return a
+	}
+	return b
 }
 
 func (m *Model) trendPoints(st journal.State, startDay, mode string) app.UI {

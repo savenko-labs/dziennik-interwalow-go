@@ -54,6 +54,16 @@ func showModalByID(id string) {}
 
 func closeDialogByID(id string) {}
 
+func pushAnalysisHistory(m *Model, tab string, replace bool) {
+	if !replace {
+		m.analysisHistoryDepth++
+	}
+}
+
+func stepBackAnalysisHistory(depth int) {}
+
+func analysisHistoryTab() (string, int, bool) { return "", 0, false }
+
 func deferShowModal(id string) {}
 
 func deferCall(fn func()) { fn() }

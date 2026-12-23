@@ -24,6 +24,11 @@ const seedPacket = {
       start: T('2026-01-15T09:00:00+01:00'), end: T('2026-01-15T09:30:00+01:00'),
       note: 'przerwa', tag: '', blocked: false,
     },
+    {
+      id: 'e2e-overlap',
+      start: T('2026-01-15T08:30:00+01:00'), end: T('2026-01-15T10:00:00+01:00'),
+      note: 'równoległy wpis', tag: '', blocked: false,
+    },
   ],
 };
 
@@ -86,13 +91,34 @@ async function waitAnalysisOpen(page, expectedOpen) {
   await expect.poll(() => page.locator('#analysis').evaluate(el => el.open)).toBe(expectedOpen);
 }
 
-async function setAxisDate(page, day) {
+async function openSeedDay(page) {
+  const today = await page.evaluate(() => new Intl.DateTimeFormat('sv-SE', {timeZone: 'Europe/Warsaw'}).format(new Date()));
+  await page.locator('#trendMode-week').click();
+  await page.locator(`.stack-col[aria-label^="${today}"]`).click();
+  await expect(page.locator('#atlasDayDetail')).toBeVisible();
   await page.locator('#axisDate').evaluate((el, value) => {
     el.value = value;
     el.dispatchEvent(new Event('change', {bubbles: true}));
     el.dispatchEvent(new Event('input', {bubbles: true}));
-  }, day);
+  }, '2026-01-15');
   await expect(page.locator('#axisSummary')).toContainText(/pokrycie/i);
+}
+
+async function goToSeedMonth(page) {
+  await page.locator('#trendMode-month').click();
+  const months = ['styczeń', 'luty', 'marzec', 'kwiecień', 'maj', 'czerwiec',
+    'lipiec', 'sierpień', 'wrzesień', 'październik', 'listopad', 'grudzień'];
+  const target = 2026 * 12;
+  const periodLabel = page.locator('.period-nav span').first();
+  await expect.poll(async () => (await periodLabel.innerText()).trim()).toMatch(/^\S+ \d{4}$/);
+  for (let i = 0; i < 36; i++) {
+    const label = (await periodLabel.innerText()).trim();
+    if (label === 'styczeń 2026') return;
+    const match = label.match(/^(\S+) (\d{4})$/);
+    const current = Number(match[2]) * 12 + months.indexOf(match[1]);
+    await page.locator(current > target ? '#trendPrev' : '#trendNext').click();
+    await expect.poll(() => periodLabel.innerText()).not.toBe(label);
+  }
 }
 
 test('plik z oceną AI wzbogaca wpisy bez zmiany notatek, czasów i licznika; zakładki Atlasu działają', async ({page}) => {
@@ -107,10 +133,19 @@ test('plik z oceną AI wzbogaca wpisy bez zmiany notatek, czasów i licznika; za
   await expect(page.locator('#measure')).toHaveText('Koniec interwału');
 
   // Dzień bez oceny AI pokazuje stan „brak oceny”, nie zera.
+  await page.evaluate(() => history.replaceState('foreign-state', '', location.href));
   await page.locator('#openAnalysis').click();
   await waitAnalysisOpen(page, true);
-  await setAxisDate(page, '2026-01-15');
+  await openSeedDay(page);
   await expect(page.locator('#atlasDayTab')).toContainText('brak oceny AI');
+  await page.locator('#dayDetailBack').click();
+  await expect(page.locator('#atlasOverviewTab')).toBeVisible();
+  await page.locator('#atlasTab-activities').click();
+  await page.locator('#activityPeriod-all').click();
+  await expect(page.locator('#atlasActivitiesTab')).toContainText('poranne szkicowanie');
+  await expect(page.locator('#atlasActivitiesTab')).not.toContainText('Bez notatki');
+  await page.locator('#atlasTab-overview').click();
+  await expect(page.locator('#trendMode-week')).toHaveAttribute('aria-pressed', 'true');
   await page.locator('#closeAnalysis').click();
   await waitAnalysisOpen(page, false);
 
@@ -172,13 +207,14 @@ test('plik z oceną AI wzbogaca wpisy bez zmiany notatek, czasów i licznika; za
   // Atlas: zakładka Dzień, wykres godzinowy i rozwijany wpis.
   await page.locator('#openAnalysis').click();
   await waitAnalysisOpen(page, true);
-  await setAxisDate(page, '2026-01-15');
+  await openSeedDay(page);
   await expect(page.locator('#weekStrip')).toBeVisible();
   await page.locator('.hour-bar[aria-label^="Godzina 8:00"]').first().click();
   await expect(page.locator('#hourSummary')).toContainText('Poranne pisanie');
   await page.locator('#day-entry-e2e-a1').click();
   await expect(page.locator('#atlasDayTab')).toContainText('Notatka: poranne szkicowanie');
   await expect(page.locator('#atlasDayTab')).toContainText('(3/4)');
+  await expect(page.locator('#atlasDayTab')).toContainText('nakłada się na inny wpis');
 
   // Licznik działa dalej pod otwartym dialogiem.
   const t1 = await page.locator('#timer').innerText();
@@ -190,18 +226,64 @@ test('plik z oceną AI wzbogaca wpisy bez zmiany notatek, czasów i licznika; za
   await page.locator('#progressMode-all').click();
   await expect(page.locator('#atlasProgressTab')).toContainText('Kamień milowy: 1');
   await page.locator('.progress-item').first().click();
-  await expect(page.locator('#atlasDayTab')).toBeVisible();
+  await expect(page.locator('#atlasDayDetail')).toBeVisible();
   await expect(page.locator('#atlasDayTab')).toContainText('Pierwszy szkic');
+  await page.locator('#dayDetailBack').click();
+  await expect(page.locator('#atlasProgressTab')).toBeVisible();
 
-  // Trendy: proporcje i nakładka sportu.
-  await page.locator('#atlasTab-trends').click();
+  // Przegląd: kategorie linkują do źródłowych wpisów.
+  await page.locator('#atlasTab-overview').click();
+  await goToSeedMonth(page);
   await expect(page.locator('#trendProp')).toBeVisible();
-  await expect(page.locator('#atlasTrendsTab')).toContainText('Sport:');
+  await expect(page.locator('#atlasOverviewTab')).toContainText('Sport:');
+  const category = page.locator('.legend-row').filter({has: page.locator('summary', {hasText: 'Rozwój'})}).first();
+  await category.locator('summary').click();
+  await expect(category).toContainText('Poranne pisanie');
+  await category.locator('.history-link').first().click();
+  await expect(page.locator('#atlasDayDetail')).toBeVisible();
+  await expect(page.locator('#atlasDayTab')).toContainText('Poranne pisanie');
+  await page.locator('#dayDetailBack').click();
+
+  // The running timer is a separate line in today's detail and stays outside
+  // closed-entry totals.
+  const today = await page.evaluate(() => new Intl.DateTimeFormat('sv-SE', {timeZone: 'Europe/Warsaw'}).format(new Date()));
+  await page.locator('#trendMode-week').click();
+  await page.locator(`.stack-col[aria-label^="${today}"]`).click();
+  await expect(page.locator('#atlasDayTab')).toContainText('Trwa pomiar');
+  await expect(page.locator('#atlasDayTab')).toContainText('nieujęty w zapisanych sumach');
+  await page.locator('#dayDetailBack').click();
 
   // Aktywności: wyszukiwarka renderuje się na telefonie.
   await page.locator('#atlasTab-activities').click();
   await expect(page.locator('#activitySearch')).toBeVisible();
+  await page.locator('#activityPeriod-all').click();
+  await expect(page.locator('#atlasActivitiesTab')).toContainText('Poranne pisanie');
 
-  await page.locator('#closeAnalysis').click();
+  // Browser Back from a source entry returns to the originating view; Escape
+  // then leaves the full-screen analytics without stale history entries.
+  const activityGroup = page.locator('.activity-group').filter({has: page.locator('summary', {hasText: 'Poranne pisanie'})});
+  await activityGroup.locator('summary').click();
+  await activityGroup.locator('.history-link').first().click();
+  await expect(page.locator('#atlasDayDetail')).toBeVisible();
+  await page.goBack();
+  await expect(page.locator('#atlasActivitiesTab')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await waitAnalysisOpen(page, false);
+
+  await page.goForward();
+  await waitAnalysisOpen(page, true);
+  await expect(page.locator('#atlasOverviewTab')).toBeVisible();
+  await page.goBack();
+  await waitAnalysisOpen(page, false);
+
+  // Malformed history depth must not create an unbounded history.go(-depth).
+  await page.locator('#openAnalysis').click();
+  await waitAnalysisOpen(page, true);
+  await page.evaluate(() => history.replaceState({
+    __dziennikAnalysis: true, tab: 'overview', depth: 999,
+  }, '', location.href));
+  await page.keyboard.press('Escape');
+  await waitAnalysisOpen(page, false);
+  await page.goForward();
   await waitAnalysisOpen(page, false);
 });

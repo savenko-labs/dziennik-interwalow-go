@@ -1,6 +1,10 @@
 package journal
 
-import "testing"
+import (
+	"math"
+	"testing"
+	"time"
+)
 
 func analyticsState(entries []Entry) State {
 	deps := fixedDeps(1000)
@@ -89,6 +93,65 @@ func TestDayProfileTotalsPointsAndCoverage(t *testing.T) {
 	}
 	if DominantWorth(prof) != "development" {
 		t.Fatalf("dominant worth wrong")
+	}
+}
+
+func TestDayBoundsUseCivilMidnightAcrossDST(t *testing.T) {
+	state := analyticsState(nil)
+	for _, tc := range []struct {
+		day     string
+		nextDay string
+		hours   float64
+	}{
+		{day: "2026-03-29", nextDay: "2026-03-30", hours: 23},
+		{day: "2026-10-25", nextDay: "2026-10-26", hours: 25},
+	} {
+		start, end, err := DayBounds(state, tc.day)
+		mustNoErr(t, err)
+		nextStart, _, err := DayBounds(state, tc.nextDay)
+		mustNoErr(t, err)
+		if end-start != tc.hours*3600000 {
+			t.Errorf("%s length = %v ms, want %v hours", tc.day, end-start, tc.hours)
+		}
+		if end != nextStart {
+			t.Errorf("%s end %v does not equal next civil midnight %v", tc.day, end, nextStart)
+		}
+		loc, err := time.LoadLocation(state.TimeZone)
+		mustNoErr(t, err)
+		at := time.UnixMilli(int64(start)).In(loc)
+		if at.Hour() != 0 || at.Minute() != 0 {
+			t.Errorf("%s starts at local %s, want midnight", tc.day, at)
+		}
+	}
+}
+
+func TestRecordedTotalsExposeOverlapAndExcludeRunningEntry(t *testing.T) {
+	state := analyticsState(nil)
+	base := dayStart(t, state, "2026-01-15")
+	first := testEntry("first", base+8*3600000, base+10*3600000, "pierwszy")
+	second := testEntry("second", base+9*3600000, base+11*3600000, "drugi")
+	second.AI = &EntryAI{Worth: aiStrPtr("development")}
+	state.Entries = []Entry{first, second}
+	state.Current = &Running{Start: base + 11*3600000}
+
+	recorded := RecordedMs(state, base, base+24*3600000)
+	if recorded != 4*3600000 {
+		t.Fatalf("recorded sums entry durations including overlap: got %v, want 4h", recorded)
+	}
+	totals := WorthTotals(state, base, base+24*3600000)
+	if totals["unknown"] != 2*3600000 || totals["development"] != 2*3600000 {
+		t.Fatalf("worth totals should expose known and unassessed entries: %+v", totals)
+	}
+	profile, err := DayProfileOf(state, "2026-01-15", base+12*3600000)
+	mustNoErr(t, err)
+	if profile.RecordedMs != recorded {
+		t.Fatalf("day profile included the running entry: recorded %v want closed-entry total %v", profile.RecordedMs, recorded)
+	}
+	if math.Abs(profile.CoveragePct-50) > 0.0001 {
+		t.Fatalf("coverage = %v, want 50%% of closed-entry time", profile.CoveragePct)
+	}
+	if len(profile.Entries) != 2 {
+		t.Fatalf("day profile entries = %d, want only two closed entries", len(profile.Entries))
 	}
 }
 
